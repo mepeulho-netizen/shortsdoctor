@@ -760,7 +760,9 @@
 
     return '' +
       '<h2 id="modalTitle">컷편집·자막 대행 신청</h2>' +
-      '<p class="sub">' + UI.esc(c.desc || '3컷 그대로 숏폼 컷편집·자막까지 맡겨 주세요.') +
+      '<p class="sub">' + UI.esc(pre.cutSummary || pre.videoUrl
+        ? (c.desc || '3컷 그대로 숏폼 컷편집·자막까지 맡겨 주세요.')
+        : (c.descGeneral || '롱폼 1편을 넣어 주시면 3컷을 뽑아 컷편집·자막까지 맡아 드립니다.')) +
         (c.freeNote ? '<br><b class="ag-free">' + UI.esc(c.freeNote) + '</b>' : '') + '</p>' +
       preBlock +
       '<form id="agForm" novalidate>' +
