@@ -169,11 +169,13 @@ function doGet(e) {
       try { ht = jsonArrayAfter_(html, '"heatMarkers":'); } catch (e3) { ht = null; }
       return out_({ ok: true, probe: {
         bytes: html.length,
+        status: fetchStatus_,
         hasCaptionKey: html.indexOf('captionTracks') >= 0,
         tracks: trs ? trs.length : 0,
         heat: ht ? ht.length : 0,
         hasPlayer: html.indexOf('ytInitialPlayerResponse') >= 0,
         consent: html.indexOf('consent') >= 0,
+        err: fetchError_,
         head: str_(html.replace(/\s+/g, ' '), 400)
       } });
     }
@@ -1057,14 +1059,24 @@ function fetchText_(url, referer) {
     'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7'
   };
   if (referer) heads.Referer = referer;
+  fetchStatus_ = 0;
+  fetchError_ = '';
   try {
     var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true, headers: heads });
-    if (res.getResponseCode() >= 400) return '';
+    fetchStatus_ = res.getResponseCode();
+    if (fetchStatus_ >= 400) {
+      fetchError_ = str_(res.getContentText() || '', 160);
+      return '';
+    }
     return res.getContentText() || '';
   } catch (e) {
+    fetchStatus_ = -1;
+    fetchError_ = str_(e.message || String(e), 160);
     return '';
   }
 }
+var fetchStatus_ = 0;
+var fetchError_ = '';
 
 /* "key":[ ... ] 형태의 JSON 배열만 안전하게 잘라낸다 (따옴표·중첩 고려) */
 function jsonArrayAfter_(text, key) {
@@ -1497,7 +1509,7 @@ function cutHook_(ctx, w, i) {
   var idx = (i || 0) % 3;
   if (w.chapter) {
     var lb = w.chapter.label;
-    var lines = ['“' + lb + '” — 여기서 갈립니다.',
+    var lines = [lb + ' — 여기서 갈립니다.',
       '지금부터 ' + Math.round(w.dur) + '초, ' + lb + '만 보세요.',
       lb + ', 이 한 구간으로 정리합니다.'];
     return { line: lines[idx], source: '챕터' };
@@ -1569,7 +1581,13 @@ function cutReason_(ctx, w) {
 function cutExcerpt_(ctx, w) {
   if (w.text) return str_(w.text, 180) + (w.text.length > 180 ? '…' : '');
   if (w.stamp) return str_(w.stamp.text, 160);
-  if (w.chapter) return '챕터: ' + w.chapter.label;
+  if (w.chapter) {
+    var next = null;
+    (ctx.chapters || []).forEach(function (c) {
+      if (c.start > w.start + 1 && (!next || c.start < next.start)) next = c;
+    });
+    return '“' + w.chapter.label + '” 구간' + (next ? ' → 다음 전환점 “' + next.label + '”' : ' (마지막 챕터)');
+  }
   return '자막이 막힌 영상이라 ' + clock_(w.start) + '부터 ' + Math.round(w.dur) + '초 구간을 제안합니다.';
 }
 
@@ -1717,7 +1735,7 @@ function buildRepurpose_(raw) {
 
 function repurposeCached_(raw) {
   var vid = parseVideoId_(raw);
-  var key = 'rp:' + vid;
+  var key = 'rp5:' + vid;
   var hit = cacheGet_(key);
   if (hit) { hit.cached = true; return hit; }
 
