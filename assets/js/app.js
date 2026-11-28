@@ -70,6 +70,8 @@
     el('modalBody').innerHTML = '';
     doc.body.style.overflow = '';
   }
+  /* 관리자 화면(admin.js)에서도 같은 모달을 쓰도록 노출 */
+  if (root.SD_UI) { root.SD_UI.openModal = openModal; root.SD_UI.closeModal = closeModal; }
 
   function settingsModal() {
     var s = API.settings();
