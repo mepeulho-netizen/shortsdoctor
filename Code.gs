@@ -1433,8 +1433,15 @@ function evalWindow_(ctx, start, dur) {
   w.chapter = chStart;
   w.chapterIn = chIn;
   if (ctx.chapters.length) {
-    var kws = chIn ? topKeywords_(chIn.label, 3).length : 0;
-    w.parts.chapter = clamp01_((chStart ? 0.65 : 0) + (kws ? 0.35 : 0.1));
+    var lb = chIn ? String(chIn.label) : '';
+    var info = 0;
+    if (lb) {
+      info = 0.5 * clamp01_(lb.length / 18);
+      if (/\d/.test(lb)) info += 0.3;
+      if (countWords_(lb, CUT_HOOKS) > 0) info += 0.2;
+      if (/인트로|아웃트로|마무리|구독|광고|홍보|오늘의|시작/.test(lb)) info -= 0.25;
+    }
+    w.parts.chapter = clamp01_((chStart ? 0.55 : 0.1) + 0.45 * clamp01_(info));
   }
 
   /* ⑤ 구간 적합도 (인트로·아웃트로 회피) */
@@ -1462,18 +1469,21 @@ function evalWindow_(ctx, start, dur) {
 function pickCuts_(cands, ctx) {
   var sorted = cands.slice().sort(function (a, b) { return b.score - a.score; });
   var picked = [];
-  var gap = 6;
+  var baseGap = Math.max(6, Math.min(45, Math.round(ctx.durationSec / 12)));
   var tryPick = function (minGap) {
+    picked = [];
     sorted.forEach(function (c) {
       if (picked.length >= 3) return;
       for (var i = 0; i < picked.length; i++) {
         var p = picked[i];
-        if (c.start < p.end + minGap && c.end > p.start - minGap) return;
+        if (Math.abs(c.start - p.start) < minGap) return;
+        if (c.start < p.end && c.end > p.start) return;
       }
       picked.push(c);
     });
   };
-  tryPick(gap);
+  tryPick(baseGap);
+  if (picked.length < 3) tryPick(Math.round(baseGap / 3));
   if (picked.length < 3) tryPick(0);
   picked.sort(function (a, b) { return a.start - b.start; });
   return picked.slice(0, 3);
