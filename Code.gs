@@ -1,6 +1,6 @@
 /**
  * =====================================================================
- *  쇼츠닥터 (ShortsDoctor) · Google Apps Script 백엔드  v3.0.0
+ *  쇼츠닥터 (ShortsDoctor) · Google Apps Script 백엔드  v3.5.0
  * ---------------------------------------------------------------------
  *  하는 일
  *   1) doGet  : YouTube Data API v3 프록시 + 시트 24시간 캐싱 + 관리자 조회
@@ -9,10 +9,13 @@
  *               · action=search    키워드 '떡상 쇼츠' 검색 (기간·정렬·기대 조회수 범위)
  *               · action=comments  터진 영상 베스트 댓글 10개
  *               · action=repurpose 롱폼 1편 → 쇼츠 3컷(구간·제목·첫3초·근거)
+ *               · action=agency    컷편집·자막 대행 신청 접수 (GET/POST)
  *               · action=discover  발굴채널(공개 연락처) 조회 [관리자]
+ *               · action=agencies  대행문의 목록 [관리자]
+ *               · action=admin     관리자 통합 조회(통계·리드·로그·발굴채널·대행문의) [관리자]
  *               · action=stats / leads / logs [관리자]
- *   2) doPost : 진단로그 / 리드DB 자동 저장 (중복 체크 포함)
- *   3) 시트   : 진단로그 · 리드DB · API캐시 · 발굴채널 4개 자동 생성
+ *   2) doPost : 진단로그 / 리드DB / 대행문의 자동 저장 (중복 체크 포함)
+ *   3) 시트   : 진단로그 · 리드DB · API캐시 · 발굴채널 · 대행문의 5개 자동 생성
  *
  *  v2 추가
  *   · 키워드 떡상 검색 (search.list → videos.list → channels.list, 24h 캐시)
@@ -35,8 +38,9 @@ var SHEET_LOG = '진단로그';
 var SHEET_LEAD = '리드DB';
 var SHEET_CACHE = 'API캐시';
 var SHEET_DISC = '발굴채널';
+var SHEET_AGENCY = '대행문의';
 var SS_NAME = '쇼츠닥터_DB';
-var VERSION = '3.0.0';
+var VERSION = '3.5.0';
 
 var HEAD_LOG = ['로그ID', '일시', '이벤트', '채널ID', '채널명', '채널URL', '구독자', '점수', '등급',
   '떡상배율', '주당업로드', '참여율', '데이터소스', 'utm_source', 'utm_medium', 'utm_campaign',
@@ -47,15 +51,22 @@ var HEAD_LEAD = ['리드ID', '일시', '이름', '이메일', '연락처', '운�
 var HEAD_CACHE = ['캐시키', '저장시각', '만료시각', '호출수', '데이터(JSON)'];
 var HEAD_DISC = ['채널ID', '채널명', '핸들', '구독자', '영상수', '공개이메일', '인스타그램',
   '채널URL', '수집경로', '최초수집', '최근수집', '채널설명'];
+/* v3.5 · 컷편집·자막 대행 신청 (마지막 열 '개인정보동의'는 동의 이력 보관용) */
+var HEAD_AGENCY = ['접수일시', '문의ID', '이름', '연락처', '패키지', '자막스타일', '롱폼URL', '영상제목',
+  '추출3컷요약', '요청사항', '상태', '개인정보동의'];
+var AGENCY_FIELDS = ['ts', 'agencyId', 'name', 'contact', 'package', 'captionStyle', 'videoUrl', 'videoTitle',
+  'cutSummary', 'memo', 'status', 'consent'];
 
 var W_LOG = [150, 150, 90, 210, 200, 250, 90, 70, 60, 80, 80, 80, 90, 120, 120, 140, 180, 180, 120];
 var W_LEAD = [150, 150, 110, 220, 130, 160, 90, 90, 210, 200, 250, 90, 70, 60, 90, 120, 120, 140, 180, 90, 200];
 var W_CACHE = [260, 150, 150, 70, 600];
 var W_DISC = [210, 200, 140, 90, 80, 230, 170, 260, 280, 150, 150, 420];
+var W_AGENCY = [150, 175, 110, 160, 190, 140, 300, 300, 340, 320, 90, 90];
 
 var CACHE_TTL_HOURS = 24;
 var SHORT_MAX_SEC = 185;
 var STATUS = ['신규', '연락완료', '자료발송', '상담', '계약', '종결'];
+var AGENCY_STATUS = ['신규', '상담중', '완료'];
 var SEARCH_MAX = 50;
 var DAYS_ALLOWED = [7, 30, 90];
 
@@ -68,10 +79,15 @@ function setup() {
   ensureSheet_(ss, SHEET_LEAD, HEAD_LEAD, W_LEAD);
   ensureSheet_(ss, SHEET_CACHE, HEAD_CACHE, W_CACHE);
   ensureSheet_(ss, SHEET_DISC, HEAD_DISC, W_DISC);
+  var agency = ensureSheet_(ss, SHEET_AGENCY, HEAD_AGENCY, W_AGENCY);
 
   var lead = ss.getSheetByName(SHEET_LEAD);
   var rule = SpreadsheetApp.newDataValidation().requireValueInList(STATUS, true).build();
   lead.getRange(2, 20, Math.max(lead.getMaxRows() - 1, 1), 1).setDataValidation(rule);
+
+  /* 대행문의 상태 드롭다운 (신규 / 상담중 / 완료) */
+  var arule = SpreadsheetApp.newDataValidation().requireValueInList(AGENCY_STATUS, true).build();
+  agency.getRange(2, 11, Math.max(agency.getMaxRows() - 1, 1), 1).setDataValidation(arule);
 
   if (!PROP.getProperty('ADMIN_KEY')) {
     var key = 'sd-' + Utilities.getUuid().slice(0, 8);
@@ -135,7 +151,7 @@ function doGet(e) {
     if (action === 'ping') {
       return out_({
         ok: true, service: '쇼츠닥터', version: VERSION,
-        features: ['channel', 'video', 'search', 'comments', 'repurpose', 'discover', 'stats', 'leads', 'logs'],
+        features: ['channel', 'video', 'search', 'comments', 'repurpose', 'agency', 'discover', 'agencies', 'admin', 'stats', 'leads', 'logs'],
         time: new Date().toISOString()
       });
     }
@@ -179,6 +195,27 @@ function doGet(e) {
         head: str_(html.replace(/\s+/g, ' '), 400)
       } });
     }
+    if (action === 'agency') {
+      return out_(saveAgency_(p));
+    }
+    if (action === 'agencies') {
+      requireAdmin_(p.key);
+      return out_({ ok: true, agencies: getAgencies_(toInt_(p.limit, 300)) });
+    }
+    if (action === 'admin') {
+      requireAdmin_(p.key);
+      var lim = toInt_(p.limit, 300);
+      var adminStats = getStats_();
+      return out_({ ok: true, admin: {
+        version: VERSION,
+        stats: adminStats,
+        leads: getLeads_(lim),
+        logs: getLogs_(lim),
+        discover: getDiscover_(lim),
+        agencies: getAgencies_(lim),
+        agencyCount: adminStats.agencies
+      } });
+    }
     if (action === 'discover') {
       requireAdmin_(p.key);
       return out_({ ok: true, discover: getDiscover_(toInt_(p.limit, 300)) });
@@ -209,6 +246,7 @@ function doPost(e) {
     var body = parseBody_(e);
     var type = body.type || body.action || 'log';
     if (type === 'lead') return out_(saveLead_(body));
+    if (type === 'agency') return out_(saveAgency_(body));
     return out_(saveLog_(body));
   } catch (err) {
     return out_({ ok: false, error: { code: err.code || 'ERROR', message: err.message || String(err) } });
@@ -276,6 +314,92 @@ function saveLead_(b) {
   }
   sh.appendRow(row);
   return { ok: true, id: row[0], duplicate: false };
+}
+
+/* =====================================================================
+   2-1. v3.5 · 컷편집·자막 대행 신청 접수 (대행문의 시트)
+   ---------------------------------------------------------------------
+   · 프런트(모달)에서 POST(type=agency) 또는 GET(action=agency)으로 들어온다.
+   · 이름·연락처(휴대폰 또는 카톡ID)·개인정보동의는 필수, 나머지는 기본값을 채운다.
+   · 같은 사람이 같은 영상으로 두 번 누른 경우 새 행을 만들지 않고 기존 접수번호를 돌려준다.
+   ===================================================================== */
+function saveAgency_(b) {
+  b = b || {};
+  var name = str_(b.name, 40).replace(/^\s+|\s+$/g, '');
+  var contact = str_(b.contact || b.phone, 60).replace(/^\s+|\s+$/g, '');
+  var pkg = str_(b.package || b.packageLabel, 80).replace(/^\s+|\s+$/g, '');
+  var style = str_(b.captionStyle, 40).replace(/^\s+|\s+$/g, '');
+  var url = str_(b.videoUrl || b.url, 300).replace(/^\s+|\s+$/g, '');
+  var title = str_(b.videoTitle || b.videoTitleText, 200).replace(/^\s+|\s+$/g, '');
+  var cuts = str_(b.cutSummary || b.cuts, 1000).replace(/^\s+|\s+$/g, '');
+  var memo = str_(b.memo || b.message, 1000).replace(/^\s+|\s+$/g, '');
+  var consent = (b.consentPrivacy === true || b.consentPrivacy === 'Y' || b.consentPrivacy === 'y') ? 'Y' : 'N';
+
+  if (!name) throw err_('BAD_INPUT', '이름을 입력해 주세요.');
+  if (name.length < 2) throw err_('BAD_INPUT', '이름은 2자 이상으로 입력해 주세요.');
+  if (!contact) throw err_('BAD_INPUT', '연락처(휴대폰 번호 또는 카카오톡 ID)를 입력해 주세요.');
+  if (!isContact_(contact)) {
+    throw err_('BAD_INPUT', '연락처 형식이 올바르지 않습니다.', '휴대폰 번호(010-0000-0000) 또는 카카오톡 ID를 넣어 주세요.');
+  }
+  if (consent !== 'Y') throw err_('NO_CONSENT', '개인정보 수집·이용 동의가 필요합니다.', '동의 체크 후 다시 신청해 주세요.');
+
+  if (!pkg) pkg = '3컷 전부 편집 상담';
+  if (!style) style = '깔끔 정보형';
+
+  var sh = ensureSheet_(getSS_(), SHEET_AGENCY, HEAD_AGENCY, W_AGENCY);
+  var last = sh.getLastRow();
+
+  /* 중복 접수 방지 — 최근 30행 안에 같은 연락처·같은 영상이 있으면 기존 접수번호 반환 */
+  if (last >= 2) {
+    var from = Math.max(2, last - 29);
+    var rows = sh.getRange(from, 1, last - from + 1, HEAD_AGENCY.length).getValues();
+    var ck = contactKey_(contact);
+    for (var i = rows.length - 1; i >= 0; i--) {
+      var r = rows[i];
+      if (contactKey_(r[3]) !== ck) continue;
+      if (String(r[6] || '') !== url) continue;
+      if (String(r[7] || '') !== title) continue;
+      return { ok: true, agency: {
+        id: String(r[1] || ''), ts: String(r[0] || ''), name: String(r[2] || ''),
+        package: String(r[4] || ''), status: String(r[10] || '신규'), duplicate: true, saved: true
+      } };
+    }
+  }
+
+  var id = agencyId_();
+  var ts = nowStr_();
+  var row = [ts, id, name, contact, pkg, style, url, title, cuts, memo, '신규', consent];
+  sh.appendRow(row);
+
+  /* 진단로그에도 이벤트='대행문의' 1행 (실패해도 접수는 유지) */
+  try {
+    saveLog_({
+      logId: id, event: '대행문의',
+      channelId: (url ? parseVideoId_(url) : ''), channelTitle: title, channelUrl: url,
+      dataSource: 'agency', page: '컷편집·자막 대행', ref: id,
+      utm: b.utm || {}
+    });
+  } catch (e) { /* 로그 실패는 무시 */ }
+
+  return { ok: true, agency: { id: id, ts: ts, name: name, package: pkg, status: '신규', duplicate: false, saved: true } };
+}
+
+/* 연락처 판별 — 휴대폰(숫자 9~11자리) 또는 카카오톡 ID(영문·숫자·._- 3자 이상) */
+function isContact_(v) {
+  var s = String(v || '').trim();
+  if (s.length < 3 || s.length > 60) return false;
+  var digits = s.replace(/[^0-9]/g, '');
+  if (/^[0-9+\-\s()]+$/.test(s)) return digits.length >= 9 && digits.length <= 11;
+  if (/[a-z]/i.test(s)) return /^[a-z0-9._\-]{3,40}$/i.test(s) || isEmail_(s);
+  return false;
+}
+function contactKey_(v) {
+  return String(v || '').replace(/[^0-9a-z]/gi, '').toLowerCase();
+}
+function agencyId_() {
+  var t = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyMMdd-HHmmss');
+  var r = String(Math.floor(Math.random() * 900) + 100);
+  return 'AG-' + t + '-' + r;
 }
 
 /* =====================================================================
@@ -875,9 +999,21 @@ function getStats_() {
       else if (e === '검색') searches++;
     }
   }
+  var agen = ss.getSheetByName(SHEET_AGENCY);
+  var nAgencies = agen ? Math.max(agen.getLastRow() - 1, 0) : 0;
+  var todayAgencies = 0, newAgencies = 0;
+  if (nAgencies > 0) {
+    var at = agen.getRange(2, 1, nAgencies, 2).getValues();
+    for (var a = 0; a < at.length; a++) {
+      var tsA = String(at[a][0]);
+      if (tsA.indexOf(today) === 0) todayAgencies++;
+      if (String(at[a][1] || '').indexOf('AG-') === 0) newAgencies++;
+    }
+  }
   return {
     leads: nLeads, todayLeads: todayLeads, logs: nLogs,
     views: viewCount, unlocks: unlockCount, ctaClicks: ctaCount, searches: searches,
+    agencies: nAgencies, todayAgencies: todayAgencies,
     discover: disc ? Math.max(disc.getLastRow() - 1, 0) : 0,
     conversion: viewCount ? Math.round(nLeads / viewCount * 1000) / 10 : 0,
     cacheRows: Math.max(ss.getSheetByName(SHEET_CACHE).getLastRow() - 1, 0)
@@ -906,6 +1042,21 @@ function getLogs_(limit) {
   return rows.reverse().map(function (r) {
     var o = {};
     HEAD_LOG.forEach(function (h, i) { o[camel_(h)] = r[i] instanceof Date ? Utilities.formatDate(r[i], 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss') : r[i]; });
+    return o;
+  });
+}
+
+function getAgencies_(limit) {
+  var sh = ensureSheet_(getSS_(), SHEET_AGENCY, HEAD_AGENCY, W_AGENCY);
+  var last = sh.getLastRow();
+  if (last < 2) return [];
+  var from = Math.max(2, last - limit + 1);
+  var rows = sh.getRange(from, 1, last - from + 1, HEAD_AGENCY.length).getValues();
+  return rows.reverse().map(function (r) {
+    var o = {};
+    AGENCY_FIELDS.forEach(function (f, i) {
+      o[f] = r[i] instanceof Date ? Utilities.formatDate(r[i], 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss') : r[i];
+    });
     return o;
   });
 }

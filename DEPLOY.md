@@ -1,7 +1,8 @@
-# 쇼츠닥터 실연동 배포 기록 (2026-11-28 · v3.0.0)
+# 쇼츠닥터 실연동 배포 기록 (2026-11-28 · v3.5.0)
 
 정적 웹앱(쇼츠닥터) + YouTube Data API v3 + Google Sheets DB(Apps Script 웹앱)로 구성한 실서비스입니다.
-**v3에서 롱폼 1편 → 쇼츠 3컷 추출(`action=repurpose`)과 비공개 테스트 잠금(접속 코드)을 추가했습니다.**
+**v3에서 롱폼 1편 → 쇼츠 3컷 추출(`action=repurpose`)과 비공개 테스트 잠금(접속 코드)을,
+v3.5에서 컷편집·자막 대행 신청 퍼널(`action=agency` + `대행문의` 시트 + 관리자 탭·CSV)을 추가했습니다.**
 
 ## 1. 라이브 주소
 
@@ -12,7 +13,7 @@
 | API(Apps Script 웹앱 /exec) | https://script.google.com/macros/s/AKfycbwPTe3CD07_lG4CKLQS_REJSXJMb5Ff2MqztBBSAqmGfBPIotcx0uY2kAA9y3E-sbkaaw/exec |
 | DB 스프레드시트 | https://docs.google.com/spreadsheets/d/1r0ot813gke83Vwum9GUW0_QpNf83Psj5MJcPSKeeTIw/edit (이름: 쇼츠닥터_DB) |
 | Apps Script 프로젝트 | `쇼츠닥터 백엔드 (ShortsDoctor API)` — id `1lOD-SGDPsVN8ann7biSq2powHgOtBaF-Cy8D_vu94yxk5vGAjUmUy0uV` (쇼츠닥터_DB에 바인딩) |
-| 현재 배포 버전 | 버전 7 (2026-11-28 14:51), 설명 `쇼츠닥터 API v3.2 (컷 간격·챕터 점수)` |
+| 현재 배포 버전 | 버전 8 (2026-11-28 15:2x), 설명 `쇼츠닥터 API v3.5 (컷편집·자막 대행 접수)` |
 
 ## 2. Google Cloud (YouTube Data API)
 
@@ -29,7 +30,7 @@
 | `SHEET_ID` | `1r0ot813gke83Vwum9GUW0_QpNf83Psj5MJcPSKeeTIw` |
 | `ADMIN_KEY` | `sd-d8560c12` (사이트 `?admin=1`에서 서버 로그/리드/발굴채널 조회 시 입력) |
 
-## 4. 시트 구조 (4탭)
+## 4. 시트 구조 (5탭)
 
 - `진단로그` (19열): 로그ID·일시·이벤트(진단/검색/게이트열림/해제/CTA클릭)·채널정보·점수·등급·떡상배율·주당업로드·참여율·데이터소스·UTM·유입ref·세션ID·페이지
 - `리드DB` (21열): 리드ID·일시·이름·이메일·연락처·운영유형·동의·채널정보·상태(드롭다운)·메모. 같은 이메일 재제출 시 새 행 대신 갱신
@@ -63,7 +64,11 @@ POST(`Content-Type: text/plain`): `{type:'log'}` 진단로그, `{type:'lead'}` �
 
 → 하루 키워드 검색 약 90회 + 채널 진단 수백 회까지 무료.
 
-## 7. 프런트엔드 구조 (v2)
+## 7. 프런트엔드 구조 (v2 → v3)
+
+> **게시본은 저장소 루트입니다** (`index.html` · `config.js` · `assets/`). GitHub Pages가 루트를 서빙합니다.
+> `web/` 폴더는 작업 사본이고, 로컬 원본은 워크스페이스 `work/shorts-analyzer/web/` 입니다.
+> 수정 시 루트와 `web/` 중 **루트를 먼저** 반영해야 사이트에 보입니다. 에셋 주소 뒤 `?v=` 값을 올리면 캐시가 즉시 갱신됩니다.
 
 ```
 web/
@@ -153,3 +158,40 @@ PREVIEW_PASS: '<4자리>',  // 접속 코드 (값은 저장소에 그대로 있�
 5. **관리자 화면**: `?admin=1` → 로컬 비밀번호 `sd-admin-2026`(config.js) → 서버 데이터는 `ADMIN_KEY`(`sd-d8560c12`)를 따로 입력.
 6. **API 키 교체**: Cloud 콘솔 `shortsdoctor` → 새 키 발급 후 스크립트 속성 `YT_API_KEY`만 갱신.
 7. **GitHub 연결**: `needs_reauth` 상태라 이번에도 브라우저 GitHub 웹 업로드로 커밋했습니다(12커밋). CLI 푸시를 쓰려면 재인증 필요.
+
+## 11. v3.5 추가 (2026-11-28 · 컷편집·자막 대행 신청 퍼널)
+
+### 11-1. 새 시트 `대행문의` (12열)
+`접수일시 · 문의ID · 이름 · 연락처 · 패키지 · 자막스타일 · 롱폼URL · 영상제목 · 추출3컷요약 · 요청사항 · 상태 · 개인정보동의`
+- `setup()` 이 5번째 탭으로 자동 생성하고, `상태` 열에 드롭다운(신규/상담중/완료)을 건다.
+- 실제 컬럼 순서는 스펙 그대로이며, `개인정보동의`(Y/N)는 동의 이력 보관용으로 끝에 덧붙였다.
+
+### 11-2. 새 엔드포인트 `action=agency` (GET·POST)
+- 프런트 모달이 `POST {type:'agency', …}`(text/plain) 로 보낸다. GET 파라미터로도 동일하게 접수된다.
+- 필수: `name`(2자 이상) · `contact`(휴대폰 9~11자리 또는 카카오톡 ID 3자 이상) · `consentPrivacy`
+- 기본값: 패키지 `3컷 전부 편집 상담`, 자막스타일 `깔끔 정보형`
+- 접수번호 `AG-yyMMdd-HHmmss-###` 를 생성해 시트에 저장하고, `진단로그`에도 `이벤트=대행문의` 1행(ref=접수번호)을 남긴다.
+- 같은 연락처·같은 영상으로 다시 접수하면 새 행 없이 기존 접수번호를 `duplicate:true` 로 돌려준다.
+
+### 11-3. 관리자
+- `action=agencies&key=ADMIN_KEY` → 대행문의 목록
+- `action=admin&key=ADMIN_KEY` → 통계(대행문의 건수 포함)·리드·로그·발굴채널·대행문의 통합 응답
+- `stats` 에 `agencies`, `todayAgencies` 추가
+- `?admin=1` 화면: `대행문의 (n)` 탭 + `쇼츠닥터_대행문의_YYYYMMDD.csv` 다운로드
+
+### 11-4. 프런트엔드
+- `config.js` `CUT_CTA`: 패키지 3종(무료 중심) · `kakaoLink` · `freeNote` · `captionStyles`
+  - `packages[].price` 가 비면 `무료` 배지, 값을 넣으면 그 값이 그대로 가격 배지가 된다(지금은 전부 무료).
+  - `kakaoLink` 를 채우면 접수 완료 화면에 오픈카톡 버튼이 자동으로 붙는다.
+- 3컷 결과 하단 CTA → **대행 신청 모달**: 롱폼 URL·영상 제목·CUT 1~3 타임코드가 자동 입력되고, 이름·연락처·패키지·자막 스타일·요청사항을 넣어 접수한다. 완료 화면에 접수번호 표시.
+- 떡상 검색 결과 하단에도 대행 신청 진입점을 붙였다.
+- 개인정보 수집·이용 동의 체크는 필수(수집 항목·보관 6개월 안내 접이식).
+
+### 11-5. v3.5 검증 (2026-11-28)
+| 검증 | 결과 |
+|---|---|
+| 백엔드 `tests/test_agency_backend.py` (quickjs + 메모리 시트) | **61항목 전부 통과** — setup 탭 생성/헤더, GET·POST 접수, 검증 실패 4종, 중복 방지, 카톡ID, 관리자 목록·통계·admin 통합, 값 절단 |
+| 기존 `tests/test_v3_backend.py` 회귀 | 55항목 전부 통과 |
+| 라이브 `/exec?action=ping` | version 3.5.0, features에 agency·agencies·admin 포함 |
+| 라이브 접수 → `대행문의` 시트 저장 → 관리자 탭·CSV | 확인 (검증용 행은 삭제) |
+| 모바일 390×844 · PC 콘솔 에러 | 0건 |
