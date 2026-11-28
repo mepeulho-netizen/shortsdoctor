@@ -498,7 +498,8 @@
     doc.body.classList.toggle('tab-search', tab === 'search');
     if (tab === 'search') {
       showId('viewSearch');
-      if (!state.searchDone && !state.searchBusy) runSearch();
+      var q0 = el('searchQ') ? el('searchQ').value.trim() : '';
+      if (!state.searchDone && !state.searchBusy && q0) runSearch();
     } else if (state.result) {
       showId('viewResult');
     } else {
