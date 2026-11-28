@@ -11,6 +11,7 @@
 <meta name="theme-color" content="#0F1E36">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23FF2E5B'/%3E%3Cpath d='M13 10.5l9 5.5-9 5.5z' fill='white'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/css/style.css">
+<link rel="stylesheet" href="assets/css/v2.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -23,6 +24,7 @@
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L5 13h6l-1 9 8-11h-6z" fill="currentColor"/></symbol>
+    <symbol id="i-fire" viewBox="0 0 24 24"><path d="M13.5 2.5c.6 3.2-1.4 4.6-2.6 6.1-1.1 1.4-1.1 2.9.2 3.7 1 .6 2.2.2 2.6-1 .4 1.3.3 2.6-.4 3.6-1 1.4-3 1.6-4.4.4-1.6-1.4-1.7-3.7-.3-5.4C10.4 7.4 13 5.6 13.5 2.5z" fill="currentColor"/><path d="M12 21c-4.1 0-7-2.6-7-6.2 0-2 .9-3.7 2.3-5.2-.2 2.6 1.1 4.4 3 4.9 1.6.4 3.1-.4 3.6-1.9.9 1.1 1.4 2.4 1.4 3.9 0 2.7-1.5 4.5-3.3 4.5z" fill="currentColor"/></symbol>
   </defs>
 </svg>
 
@@ -40,6 +42,17 @@
       </button>
     </div>
   </div>
+  <nav class="tabs" aria-label="주요 기능">
+    <div class="tabs-inner">
+      <button type="button" class="tab-btn active" data-tab-btn="diag">
+        <svg width="15" height="15" aria-hidden="true"><use href="#i-bolt"/></svg>내 채널 진단
+      </button>
+      <button type="button" class="tab-btn" data-tab-btn="search">
+        <svg width="15" height="15" aria-hidden="true"><use href="#i-fire"/></svg>떡상 쇼츠 검색
+        <span class="tab-new">NEW</span>
+      </button>
+    </div>
+  </nav>
 </header>
 
 <main id="app">
@@ -106,7 +119,45 @@
     </div>
   </section>
 
-  <!-- ============================ 2. 로딩 ============================ -->
+  <!-- ============================ 2. 떡상 검색 ============================ -->
+  <section id="viewSearch" class="view hidden">
+    <div class="wrap">
+      <div class="search-hero">
+        <span class="eyebrow"><svg width="13" height="13" aria-hidden="true"><use href="#i-fire"/></svg> 키워드 하나로 시장 조사</span>
+        <h1>지금 뜨는 주제,<br><strong>떡상 쇼츠</strong>로 먼저 확인하세요</h1>
+        <p class="lead">키워드를 넣으면 최근 쇼츠를 모아 <b>기대 조회수 범위</b>, 떡상배수(조회수÷구독자), 반응도, <b>베스트 댓글</b>까지 한 번에 보여드립니다.</p>
+
+        <form class="searchbar search-form" id="formSearch" novalidate>
+          <label class="sr-only" for="searchQ">검색 키워드</label>
+          <input id="searchQ" type="text" autocomplete="off" spellcheck="false" placeholder="키워드 (예: 남자 머리, 자취 요리)">
+          <select id="searchDays" aria-label="기간">
+            <option value="7">최근 7일</option>
+            <option value="30" selected>최근 30일</option>
+            <option value="90">최근 90일</option>
+          </select>
+          <select id="searchOrder" aria-label="정렬 기준">
+            <option value="views">조회수순</option>
+            <option value="outlier">떡상배수순</option>
+            <option value="reaction">반응도순</option>
+          </select>
+          <button type="submit" class="btn btn-primary" id="btnSearch">떡상 검색</button>
+        </form>
+        <p class="err-inline" id="searchError" role="alert"></p>
+
+        <div class="quick" id="searchQuick">
+          <span>이런 키워드로 많이 찾습니다</span>
+          <button type="button" data-kw="남자 머리">남자 머리</button>
+          <button type="button" data-kw="자취 요리">자취 요리</button>
+          <button type="button" data-kw="다이어트">다이어트</button>
+          <button type="button" data-kw="홈트">홈트</button>
+          <button type="button" data-kw="결혼 준비">결혼 준비</button>
+        </div>
+      </div>
+      <div id="searchBody" class="search-body"></div>
+    </div>
+  </section>
+
+  <!-- ============================ 2-1. 로딩 ============================ -->
   <section id="viewLoading" class="view hidden">
     <div class="wrap">
       <div class="loading-wrap">
@@ -147,6 +198,7 @@
         </button>
         <div class="result-tools">
           <span class="chip chip-mode" id="resultModeChip" data-mode="demo"><i class="chip-dot"></i><span id="resultModeLabel">샘플 데이터</span></span>
+          <button type="button" class="btn btn-ghost" id="btnReport">성적표 이미지 저장</button>
           <button type="button" class="btn btn-ghost" id="btnPrint">PDF로 저장</button>
         </div>
       </div>
@@ -211,6 +263,7 @@
 <script src="assets/js/store.js"></script>
 <script src="assets/js/ui.js"></script>
 <script src="assets/js/admin.js"></script>
+<script src="assets/js/report.js"></script>
 <script src="assets/js/app.js"></script>
 </body>
 </html>

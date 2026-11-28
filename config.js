@@ -7,7 +7,7 @@
 window.SD_CONFIG = {
   SERVICE_NAME: '쇼츠닥터',
   SERVICE_EN: 'ShortsDoctor',
-  VERSION: '1.0.0',
+  VERSION: '2.0.0',
 
   /* ------------------------------------------------------------------
      1) Google Apps Script 웹앱 URL
