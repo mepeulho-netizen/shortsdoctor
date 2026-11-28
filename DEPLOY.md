@@ -1,8 +1,9 @@
-# 쇼츠닥터 실연동 배포 기록 (2026-11-28 · v3.5.0)
+# 쇼츠닥터 실연동 배포 기록 (2026-11-28 · v4.0.0)
 
 정적 웹앱(쇼츠닥터) + YouTube Data API v3 + Google Sheets DB(Apps Script 웹앱)로 구성한 실서비스입니다.
 **v3에서 롱폼 1편 → 쇼츠 3컷 추출(`action=repurpose`)과 비공개 테스트 잠금(접속 코드)을,
-v3.5에서 컷편집·자막 대행 신청 퍼널(`action=agency` + `대행문의` 시트 + 관리자 탭·CSV)을 추가했습니다.**
+v3.5에서 컷편집·자막 대행 신청 퍼널(`action=agency` + `대행문의` 시트 + 관리자 탭·CSV)을 추가했고,
+v4에서 브라우저 안에서 9:16 쇼츠 mp4를 직접 만드는 `쇼츠 자동 편집` 탭을 추가했습니다.**
 
 ## 1. 라이브 주소
 
@@ -201,3 +202,156 @@ PREVIEW_PASS: '<4자리>',  // 접속 코드 (값은 저장소에 그대로 있�
 1. 파일 맨 위 주석의 버전 표기가 아직 `v3.0.0` (동작과 무관)
 2. `getStats_()` 에 `agencies`·`todayAgencies` 집계가 없음 → `action=stats` 응답에 그 두 필드가 빠집니다. `action=admin` 의 `agencyCount` 는 `agencies` 목록 길이로 계산하므로 관리자 화면·CSV 에는 영향이 없습니다.
 저장소의 `Code.gs` 를 편집기에 새로 통째로 붙여넣고 다시 배포하면 두 차이 모두 사라집니다.
+
+## 12. v4 추가 (2026-11-28 · 브라우저 9:16 쇼츠 자동 편집기)
+
+### 12-1. 무엇이 늘었나
+- 상단 탭 4번째 `✂️ 쇼츠 자동 편집` (`data-tab-btn="edit"`, `#viewEdit`, `?tab=edit` 으로 바로 진입)
+- 원본 영상 파일(MP4·MOV·WebM) 드래그&드롭 → 시작~끝 구간 자르기 → 화면 모드 2종(블러 배경 / 세로 꽉 채우기) → 상단 후킹 제목 + 하단 자막 + 강조 색 → **진행률(%) → 완성 mp4 미리보기 · 즉시 다운로드**
+- `롱폼→쇼츠 3컷` 카드마다 `이 구간 바로 편집` 버튼: CUT 의 시작·끝 초, 추천 제목, 첫 3초 후킹 대본이 자동 입력된 상태로 편집 탭으로 이동(원본 롱폼 링크도 프리필 배너에 표시)
+- 파일은 서버로 전송되지 않습니다(브라우저 메모리 안에서만 처리). 서버비 0원.
+
+### 12-2. 엔진 선택 (중요 · 삽질 기록)
+| 시도 | 결과 |
+|---|---|
+| `@ffmpeg/ffmpeg@0.11.6` + `@ffmpeg/core@0.11.0` (단일스레드) | **실패** — 라이브러리가 내부 워커 통신에 `SharedArrayBuffer` 를 요구. GitHub Pages 는 COOP/COEP 헤더가 없어 `SharedArrayBuffer is not defined` 로 즉사 |
+| `@ffmpeg/ffmpeg@0.12.10` UMD + `classWorkerURL`(blob) + UMD 코어 | **실패** — `classWorkerURL` 은 워커를 `{type:'module'}` 로 띄우므로 `importScripts` 불가 → `failed to import ffmpeg-core.js` |
+| `@ffmpeg/ffmpeg@0.12.10` + ESM 워커·ESM 코어 | 워커 LOAD 응답이 오지 않아 멈춤(무한 대기) |
+| **자체 워커(`assets/js/ffworker.js`) + `@ffmpeg/core@0.12.6` UMD 단일스레드** | **성공** — 같은 출처 클래식 워커에서 `importScripts(코어)` → `createFFmpegCore({mainScriptUrlOrBlob: 코어URL#base64(wasmURL)})` → `exec/FS` 직접 제어. **SharedArrayBuffer 0개** |
+
+- CDN 이중화: `unpkg` → `jsdelivr` 순서로 시도(`assets/js/ffmpeg-client.js` 의 `CDN_LIST`).
+- 코어 파일: `ffmpeg-core.js`(약 114KB) + `ffmpeg-core.wasm`(**약 32MB**, 첫 1회만 내려받음).
+- 메시지 프로토콜: `load·exec·write·read·unlink` (대용량 배열은 transferable 로 전달).
+
+### 12-3. 한글 자막 = Canvas → 투명 PNG → overlay
+FFmpeg `drawtext` 는 폰트·한글 조합에서 깨지므로 쓰지 않습니다.
+1. `editor.js` 의 `drawTextLayer()` 가 1080×1920 캔버스에 제목 바(좌측 강조 막대 + 반투명 박스)와 하단 자막(강조색 박스, 밝기에 따라 글자색 자동 반전)을 그림
+2. `canvas.toBlob('image/png')` → `ov.png` (배경 투명)
+3. FFmpeg `overlay=0:0:eof_action=repeat` 로 영상 위에 합성
+- 같은 `drawTextLayer()` 를 실시간 9:16 미리보기에도 재사용 → 미리보기와 결과물이 동일
+- 폰트는 페이지가 이미 쓰는 Pretendard(`fonts/*.otf`, 같은 출처) → `document.fonts.load('800 92px Pretendard')` 로 로드 보장
+
+### 12-4. FFmpeg 명령 (실제 동작 확인본)
+```
+-ss {시작} -t {길이} -i in.{ext} -i ov.png
+-filter_complex
+  블러: [0:v]split=2[b1][f1];
+        [b1]scale=W/4:H/4:force_original_aspect_ratio=increase,crop=W/4:H/4,gblur=sigma=8,scale=W:H,setsar=1[bg];
+        [f1]scale=W:H:force_original_aspect_ratio=decrease,setsar=1[fg];
+        [bg][fg]overlay=(W-w)/2:(H-h)/2[base];
+        [base][1:v]overlay=0:0:eof_action=repeat,format=yuv420p[v]
+  크롭: [0:v]scale=W:H:force_original_aspect_ratio=increase,crop=W:H,setsar=1[base];[base][1:v]overlay=0:0:eof_action=repeat,format=yuv420p[v]
+-map [v] -map 0:a? -c:a aac -b:a 128k
+-c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -r 30 -movflags +faststart out.mp4
+```
+- 해상도: 1080×1920(기본) / 720×1280(고속). 모바일에서는 720p 가 기본.
+- 오디오가 없는 파일은 첫 시도 실패 후 `-an` 으로 자동 재시도.
+- 진행률: 코어의 `progress` 값은 파일에 Duration 이 없으면 음수/NaN 이라 쓰지 않고, **stderr 의 `time=HH:MM:SS` 를 파싱해 컷 길이로 나눈 값**을 %로 표시(10~98%).
+- 30fps 고정(`-r 30`): MediaRecorder 로 만든 webm 처럼 tbr 이 1000 인 입력에서 프레임이 30배로 늘어나는 것을 막습니다.
+
+### 12-5. 배포 (GitHub 연결이 needs_reauth 라 CLI 푸시 불가 → 브라우저 웹 업로드, 3커밋)
+| 커밋 | 파일 |
+|---|---|
+| `feat(v4): 쇼츠 자동 편집기 JS …` | `assets/js/app.js`, `ui.js`, `editor.js`, `ffmpeg-client.js`, `ffworker.js` |
+| `feat(v4): 편집기 스타일 v4.css` | `assets/css/v4.css` |
+| `feat(v4): 9:16 쇼츠 자동 편집 탭 — index.html/config.js (VERSION 4.0.0)` | `index.html`, `config.js` |
+> 저장소의 `web/` 폴더는 예전 작업 사본이며 이번에는 갱신하지 않았습니다(게시본은 저장소 루트). 로컬 원본은 `work/shorts-analyzer/web/`.
+
+### 12-6. 검증 결과 (2026-11-28)
+| 검증 | 결과 |
+|---|---|
+| 로컬 E2E `tests/e2e_v4.py` (Playwright + 실제 ffmpeg.wasm 렌더) | **21/21 통과** — 탭 4개·잠금해제·파일인식·컷길이·미리보기 렌더·mp4 생성·다운로드 ftyp·3컷 편집 버튼·시작/끝/제목/후킹 자동입력·프리필 배너·모바일 넘침 없음·콘솔 에러 0 |
+| 기존 회귀 `tests/e2e_v3_5.py` | **46/46 통과** (아래 12-7 수정 반영) |
+| 실서버 720×1280 · 10초 컷 | 생성 성공 — `720×1280 · 00:10.0 · 0.9MB · 29.2초 소요`(엔진 첫 다운로드 포함), 다운로드 936,682바이트, 프레임 육안 확인(한글 제목·자막 선명, 위아래 블러) |
+| 실서버 1080×1920 · 5초 컷 (`tests/live_v4_check.py`) | 생성 성공 — `1080×1920 · 00:05.0 · 0.9MB · 23.9초 소요`, 다운로드 950,226바이트, **콘솔 에러 0건** |
+| 잠금 게이트 | 새 브라우저 컨텍스트에서 잠금 화면 표시 → `1128` 입력 → 통과 확인 |
+| 3컷 → 편집 | 실서버에서 CUT 2 클릭 → `03:13 ~ 03:48`·제목 `드라이 · 이건 알고 가야 합니다`·후킹 `지금부터 35초, 드라이만 보세요.` 자동 입력, 원본 롱폼 링크 표시 |
+| 세로 꽉 채우기 | 720×1280 · 3초 렌더 성공(438KB), 중앙 크롭 프레임 확인 |
+| 속도(참고) | 720p 5초 ≈ 6초, 720p 10초 ≈ 12초, 1080p 5초 ≈ 10초(엔진 로드 후, 이 검증환경 기준) |
+
+스크린샷: `tests/shots/40_edit_preview.png`, `41_edit_result.png`, `42_edit_prefill.png`, `43_edit_mobile.png`, `44_out_frame.png`, `45_live_frame.png`, `47_live1080_frame.png`, `48_crop_frame.png`
+
+### 12-7. 이번에 같이 고친 것 / 알아 둘 것
+1. **`tests/e2e_v3_5.py` 자체 버그 2건 수정**(제품 아님): ① `?tab=cut&u=` 에 영상 ID만 넘겨 파싱 실패 → 전체 URL 인코딩해 전달 ② 모달 닫기를 배경(`[data-close]`) 클릭 → 카드에 가려 클릭 불가 → 헤더 `.modal-close` 클릭.
+2. **떡상 검색 화면에서 대행 모달을 열면** 이전에 분석한 롱폼 3컷 정보가 엉뚱하게 붙던 것을 비우도록 수정(`openAgencyModal` 에 명시적 빈 값 전달).
+3. `tests/e2e_v2.py` 의 "상단 탭 2개" 단언을 4개로 갱신(탭이 늘어난 것은 의도된 변화).
+4. **아이폰(사파리) 실기기 검증은 못 했습니다** — 이 환경에 iOS 가 없습니다. 모바일에서는 720p 가 기본이고 `playsinline/muted` 로 캔버스 미리보기를 쓰도록 해 두었으니, 실제 아이폰에서 한 번 열어 확인해 주세요. HEVC(.mov)는 사파리에서만 미리보기가 됩니다.
+5. 첫 사용 시 32MB 엔진 다운로드가 있어 10~40초 대기가 필요합니다(이후 브라우저 캐시).
+6. 변환은 CPU 로만 돌기 때문에 1080p 30초 영상은 1~3분 정도 걸립니다. 인코딩 중 탭을 닫으면 사라집니다.
+
+## 13. v4.5 추가 (2026-11-28 · 맛있는 무료 편집 4종)
+
+### 13-1. 무엇이 늘었나
+편집 탭에 **5번 카드 `맛있는 편집`(무료 배지)** 를 추가하고 렌더 카드를 6번으로 밀었습니다.
+
+| UI | id | 기본값 | 하는 일 |
+|---|---|---|---|
+| 무음 자동 점프컷 | `#edJumpCut` | ON | 0.35초 이상 무음을 잘라 이어 붙임 |
+| 리듬 펀치 줌 | `#edDynZoom` | ON | 컷마다 1.00x ↔ 1.07x 교차 |
+| 진행 게이지 바 | `#edProgressBar` | ON | 하단에 차오르는 진행 바 |
+| 쇼츠 텐션 배속 | `#edTempo` | 1.1x | 1.0 / 1.1 / 1.2 (setpts + atempo) |
+
+`config.js` `VERSION 4.5.0`, 에셋 캐시 갱신용 `?v=4.5.0`, 설정은 `EDIT.jumpCut / EDIT.zoom / EDIT.tempo / EDIT.progressBar`.
+`PREVIEW_LOCK: true` · `PREVIEW_PASS: '1128'` 은 그대로입니다.
+
+### 13-2. 무음 점프컷 동작 방식
+- **선택 구간만** 16kHz 모노 WAV 로 뽑아 분석합니다(`-ss {start} -t {dur} -i in -vn -ac 1 -ar 16000 -c:a pcm_s16le sd_snd.wav`).
+  롱폼 전체를 `decodeAudioData` 로 메모리에 올리면 20분 영상에서 500MB 급이 되므로 구간만 뽑습니다(최대 90초 → 약 2.9MB).
+- `AudioContext.decodeAudioData` 로 PCM 을 얻고, 실패하면 WAV 헤더를 직접 파싱하는 백업 경로로 넘어갑니다.
+- 20ms 블록 RMS → 임계값 자동 계산: `max(0.006, min(0.03, noise10% × 3 + 0.002))`, 말소리가 아주 작은 녹음이면 `loud92% × 0.45` 로 낮춤.
+  (`EDIT.jumpCut.threshold` 에 값을 넣으면 자동 계산 대신 그 값 사용)
+- `minSilence 0.35초` 이상 빈 구간만 제거, 말소리 앞뒤 `pad 0.08초` 유지, 겹치는 구간 병합,
+  최대 24컷(넘으면 가장 짧은 공백부터 합침), 0.12초 미만 자투리는 앞 컷에 붙임.
+- 컷은 `[0:v]split → trim → …` / `[0:a]asplit → atrim → …` → `concat` 으로 이어 붙입니다.
+- **안전 폴백**: 오디오 트랙이 없거나, 분석 결과 잘라낼 게 0.15초 미만이거나, 전부 무음이면 **한 컷**으로 만들고 UI에 그 이유를 표시합니다.
+- 결과 표시: `무음 4.1초 제거 · 3개 컷 연결 · 1.1x 배속 · 예상 길이 00:08.1`
+
+### 13-3. 펀치 줌
+- 조각(컷)마다 `1.00x → 1.07x → 1.00x …` 교차. 컷이 3.5초보다 길면 3.5초 단위로 쪼개 교차(최대 40조각).
+- 구현은 조각별 **정적 확대**: `scale=ZW:ZH:force_original_aspect_ratio=increase,crop=ZW:ZH` 로 키운 뒤 `crop=W:H` 로 되돌립니다.
+- `zoompan` 은 프레임 중복·지터·속도 문제로 쓰지 않았습니다.
+
+### 13-4. 텐션 배속
+- 영상 `setpts=PTS/1.1`, 오디오 `atempo=1.1`. 1.0x 면 필터 자체를 넣지 않아 원본과 동일합니다.
+
+### 13-5. 진행 게이지 바
+- `ov.png` 에 트랙(흰색 20%, 12px)을 굽고, 강조색 한 줄 `bar.png` 를 `overlay=x='-W+W*t/D':y=H-h:eof_action=repeat` 로 밀어 넣어 시간에 따라 차오르게 합니다.
+- `drawbox` 는 시간(`t`) 변수를 지원하지 않아 이 방식(와이프)을 씁니다. D = (남긴 길이 ÷ 배속) = 최종 길이.
+
+### 13-6. 삽질 기록 (다음에 또 밟지 말 것)
+| 증상 | 원인 | 해결 |
+|---|---|---|
+| `concat` 이 `Input link … (720x1280, SAR 1233:1232) do not match … (SAR 1:1)` 로 죽음 | 줌용 `crop` 이 DAR 유지하려고 SAR 를 바꿔 놓음 | 조각 필터 끝에 `setsar=1` 필수 (블러 경로에도 추가) |
+| `zoompan` 결과가 덜컥거림 | 프레임 단위 확대 합성 | 조각별 정적 스케일로 대체 |
+| 엔진 로드 직후 `FFMPEG_EXIT_1` 만 보임 | 원인 로그가 UI에 없었음 | `state.ffLogs` 에 최근 80줄 보관 → 오류 화면에 마지막 오류 3줄 표시 |
+
+### 13-7. 검증 결과 (2026-11-28)
+| 검증 | 결과 |
+|---|---|
+| 로컬 E2E `tests/e2e_v4_5.py` (Playwright + 실제 ffmpeg.wasm) | **26/26 통과** — 토글 기본값 3종·원본 인식·무음 4.1초 제거·3컷 연결·결과 8.17초·진행 바 픽셀(좌 강조/우 트랙)·펀치 줌 필터(scale 770:1370)·setpts/atempo·전부 OFF 재렌더(6.0초 그대로, 줌·배속·바 필터 없음)·콘솔 에러 0 |
+| 기존 회귀 `tests/e2e_v4.py` | **21/21 통과** |
+| 기존 회귀 `tests/e2e_v3_5.py` | **46/46 통과** |
+| 실서버 `?tab=edit` · 1080×1920 · 네 기능 전부 ON | 원본 13.6초 → **8.17초**(무음 4.1초 제거 ÷1.1배속), `1080×1920 · 00:08.1 · 1.1x 배속 · 무음 4.1초 컷 · 0.4MB · 28.9초 소요`, 콘솔 에러 **0건** |
+| 진행 바 | 결과 프레임 하단 픽셀이 재생 위치와 일치 (4.2초 지점에서 폭 51%가 강조색) |
+| 다운로드 파일 | `tests/live_v45_1080.mp4` 420,876바이트 · `ftyp` 확인 · 8.17초 · H.264+AAC |
+
+### 13-8. 테스트 자산 (다음 검증 때 재사용)
+| 파일 | 역할 |
+|---|---|
+| `tests/make_test_media.py` | 실제 대화 음성 6초 클립 + 1.4~1.8초 무음을 섞어 13.5초 테스트 영상 녹화 (MediaRecorder, mp4) |
+| `tests/remux_to_mp4.py` | ffmpeg.wasm 으로 H.264+AAC 클린 MP4 로 변환 → `tests/test_speech_silence_h264.mp4` (13.64초) |
+| `tests/inspect_media.py` | 길이·해상도·오디오 RMS 타임라인 확인 |
+| `tests/frame_grab.py` | 결과 mp4 프레임 캡처(재생 중 rVFC 캡처) |
+| `tests/live_v4_5_check.py` | 실서버 1080p 렌더 검증 |
+
+### 13-9. 배포 (GitHub 재인증 없이 웹 업로드)
+`https://github.com/mepeulho-netizen/shortsdoctor/upload/main/{폴더경로}` 로 올리면 **그 폴더에 그대로** 들어갑니다(경로 버그 없음). 이후 raw 로 내려받아 로컬과 바이트 단위 `diff` 동일 확인.
+
+| 커밋 | 파일 |
+|---|---|
+| `ee33232` | `assets/js/editor.js` |
+| `1b737f3` | `assets/css/v4.css` |
+| `84b87c6` | `index.html`, `config.js` |
+
+- 저장소 `web/` 폴더는 예전 사본이라 이번에도 갱신하지 않았습니다(게시본은 저장소 루트).
+- 아이폰(사파리) 실기기 검증은 여전히 못 했습니다. `decodeAudioData` 실패 시 WAV 직접 파싱 백업이 들어가 있으니 실제 아이폰에서 한 번 확인해 주세요.
