@@ -590,7 +590,7 @@
       '<div class="cut-upsell-txt">' +
         '<span class="chip-brand">대행</span>' +
         '<h3>찾은 구간, 직접 자르기 번거로우시면</h3>' +
-        '<p>' + esc(c.desc || '롱폼 1편에서 뽑은 3컷 컷편집·자막까지 맡겨 주세요.') + '</p>' +
+        '<p>롱폼 1편에서 3컷을 뽑아 컷편집·자막까지 맡겨 드립니다. 지금은 무료로 샘플 1컷을 만들어 드립니다.</p>' +
       '</div>' +
       '<button type="button" class="btn btn-primary cut-cta" data-open-agency="1">' + esc(c.label || '컷편집·자막 대행 신청') + '</button>' +
     '</section>';
