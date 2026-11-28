@@ -10,10 +10,10 @@
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#0F1E36">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23FF2E5B'/%3E%3Cpath d='M13 10.5l9 5.5-9 5.5z' fill='white'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/css/style.css?v=4.0.0">
-<link rel="stylesheet" href="assets/css/v2.css?v=4.0.0">
-<link rel="stylesheet" href="assets/css/v3.css?v=4.0.0">
-<link rel="stylesheet" href="assets/css/v4.css?v=4.0.0">
+<link rel="stylesheet" href="assets/css/style.css?v=4.5.0">
+<link rel="stylesheet" href="assets/css/v2.css?v=4.5.0">
+<link rel="stylesheet" href="assets/css/v3.css?v=4.5.0">
+<link rel="stylesheet" href="assets/css/v4.css?v=4.5.0">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -206,7 +206,7 @@
       <div class="edit-hero">
         <span class="eyebrow"><svg width="13" height="13" aria-hidden="true"><use href="#i-scissors"/></svg> 서버 업로드 없이 · 브라우저에서 바로 mp4</span>
         <h1>롱폼 한 편에서 <strong>9:16 쇼츠</strong>까지,<br>여기서 바로 뽑으세요</h1>
-        <p class="lead">영상 파일을 올리고 구간·제목·자막만 넣으면 <b>위아래 불러 배경 9:16 MP4</b>가 브라우저 안에서 만들어집니다. 파일은 서버로 전송되지 않으므로 용량 부담도 서버비도 없습니다.</p>
+        <p class="lead">영상 파일을 올리고 구간·제목·자막만 넣으면 <b>위아래 블러 배경 9:16 MP4</b>가 브라우저 안에서 만들어집니다. <b>무음 자동 점프컷 · 리듬 펀치 줌 · 1.1x 텐션 배속 · 진행 게이지</b>까지 전부 무료입니다. 파일은 서버로 전송되지 않으므로 용량 부담도 서버비도 없습니다.</p>
       </div>
 
       <div class="ed-layout">
@@ -311,7 +311,38 @@
           </div>
 
           <div class="ed-card">
-            <h3><span class="ed-step">5</span>출력 · 렌더</h3>
+            <h3><span class="ed-step">5</span>맛있는 편집 <span class="ed-free">무료</span></h3>
+            <p class="ed-hint">숨쉬는 소리·정적을 잘라내고, 화면에 리듬을 넣고, 살짝 빠르게. 전부 브라우저 안에서 계산합니다.</p>
+            <div class="ed-switch" id="edSwitch">
+              <label class="ed-sw">
+                <input type="checkbox" id="edJumpCut" checked>
+                <span class="ed-sw-ui" aria-hidden="true"></span>
+                <span class="ed-sw-tx"><b>무음 자동 점프컷</b><i>0.35초 이상 무음 구간을 잘라 붙입니다</i></span>
+              </label>
+              <label class="ed-sw">
+                <input type="checkbox" id="edDynZoom" checked>
+                <span class="ed-sw-ui" aria-hidden="true"></span>
+                <span class="ed-sw-tx"><b>리듬 펀치 줌</b><i>컷마다 1.00x ↔ 1.07x 로 살짝 확대·복귀</i></span>
+              </label>
+              <label class="ed-sw">
+                <input type="checkbox" id="edProgressBar" checked>
+                <span class="ed-sw-ui" aria-hidden="true"></span>
+                <span class="ed-sw-tx"><b>진행 게이지 바</b><i>하단에 시청 진행 바를 깔아 지속률을 올립니다</i></span>
+              </label>
+            </div>
+            <div class="ed-field" style="margin-top:4px">
+              <label>쇼츠 텐션 배속</label>
+              <div class="ed-seg" id="edTempo">
+                <button type="button" data-tempo="1.0"><b>1.0x</b><span>원본 속도</span></button>
+                <button type="button" data-tempo="1.1" class="on"><b>1.1x</b><span>쇼츠 기본 텐션</span></button>
+                <button type="button" data-tempo="1.2"><b>1.2x</b><span>더 빠릿하게</span></button>
+              </div>
+            </div>
+            <p class="ed-jumpinfo" id="edJumpInfo"></p>
+          </div>
+
+          <div class="ed-card">
+            <h3><span class="ed-step">6</span>출력 · 렌더</h3>
             <p class="ed-hint">1080×1920은 유튜브 쇼츠·릴스 권장 화질, 720×1280은 두 배 빠른 고속 옵션입니다.</p>
             <div class="ed-seg" id="edPreset">
               <button type="button" data-preset="hd" class="on"><b>1080×1920</b><span>권장 화질 · 조금 느림</span></button>
@@ -467,16 +498,16 @@
   <div style="padding:40px;text-align:center;font-family:sans-serif">쇼츠닥터는 자바스크립트가 필요합니다. 브라우저 설정에서 자바스크립트를 켜 주세요.</div>
 </noscript>
 
-<script src="config.js?v=4.0.0"></script>
-<script src="assets/js/samples.js?v=4.0.0"></script>
-<script src="assets/js/core.js?v=4.0.0"></script>
-<script src="assets/js/api.js?v=4.0.0"></script>
-<script src="assets/js/store.js?v=4.0.0"></script>
-<script src="assets/js/ui.js?v=4.0.0"></script>
-<script src="assets/js/admin.js?v=4.0.0"></script>
-<script src="assets/js/report.js?v=4.0.0"></script>
-<script src="assets/js/ffmpeg-client.js?v=4.0.0"></script>
-<script src="assets/js/editor.js?v=4.0.0"></script>
-<script src="assets/js/app.js?v=4.0.0"></script>
+<script src="config.js?v=4.5.0"></script>
+<script src="assets/js/samples.js?v=4.5.0"></script>
+<script src="assets/js/core.js?v=4.5.0"></script>
+<script src="assets/js/api.js?v=4.5.0"></script>
+<script src="assets/js/store.js?v=4.5.0"></script>
+<script src="assets/js/ui.js?v=4.5.0"></script>
+<script src="assets/js/admin.js?v=4.5.0"></script>
+<script src="assets/js/report.js?v=4.5.0"></script>
+<script src="assets/js/ffmpeg-client.js?v=4.5.0"></script>
+<script src="assets/js/editor.js?v=4.5.0"></script>
+<script src="assets/js/app.js?v=4.5.0"></script>
 </body>
 </html>

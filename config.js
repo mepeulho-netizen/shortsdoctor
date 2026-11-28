@@ -7,7 +7,7 @@
 window.SD_CONFIG = {
   SERVICE_NAME: '쇼츠닥터',
   SERVICE_EN: 'ShortsDoctor',
-  VERSION: '4.0.0',
+  VERSION: '4.5.0',
 
   /* ------------------------------------------------------------------
      1) Google Apps Script 웹앱 URL
@@ -135,7 +135,25 @@ window.SD_CONFIG = {
     preset: 'veryfast',       // x264 프리셋
     defaultAccent: '#FF2E5B', // 강조 색 기본값
     sampleTitle: '',          // 입력 예시를 미리 채우고 싶을 때
-    sampleCaption: ''
+    sampleCaption: '',
+
+    /* ---- v4.5 맛있는 무료 편집 4종 ---- */
+    jumpCut: {
+      threshold: 0,           // 0 = 자동(녹음 노이즈 바닥에서 계산). 0.01~0.05 로 고정 가능
+      minSilence: 0.35,       // 이 길이(초) 이상 비어 있으면 잘라냄
+      pad: 0.08,              // 말소리 앞뒤로 남겨 둘 여유(초)
+      maxCuts: 24             // 한 번에 연결할 최대 컷 수 (많으면 가까운 컷끼리 합침)
+    },
+    zoom: {
+      level: 1.07,            // 펀치 줌 배율 (1.07 = 7% 확대)
+      everySec: 3.5           // 컷이 길면 이 간격마다 줌인/아웃 교차
+    },
+    tempo: 1.1,               // 기본 배속 (1.0 / 1.1 / 1.2)
+    tempoOptions: [1.0, 1.1, 1.2],
+    progressBar: {
+      height: 12,             // 진행 바 두께(px, 1080 기준)
+      track: 0.20             // 바탕(트랙) 불투명도
+    }
   },
 
   /* 데모 모드 강제 여부: ?demo=1 로 언제든 강제 가능 */
