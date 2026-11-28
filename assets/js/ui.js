@@ -655,7 +655,7 @@
         '<h3 class="cut-title">' + esc(c.suggestedTitle) + '</h3>' +
         '<div class="cut-block hook">' +
           '<span class="cut-label">첫 3초 후킹 대본</span>' +
-          '<p class="cut-hook">“' + esc(c.hookLine) + '”</p>' +
+          '<p class="cut-hook">' + esc(c.hookLine) + '</p>' +
           '<span class="cut-src">' + esc(c.hookSource || '') + '</span>' +
         '</div>' +
         '<div class="cut-block">' +
@@ -679,11 +679,14 @@
         '<p>영상 길이나 공개 데이터를 확인한 뒤 다시 시도해 주세요.</p></div>';
     }
     var v = p.video;
+    var pd = v.publishedAt ? new Date(v.publishedAt) : null;
+    var plabel = pd && !isNaN(pd.getTime())
+      ? '게시 ' + pd.getFullYear() + '.' + (pd.getMonth() + 1) + '.' + pd.getDate() : '';
     var meta = [
       esc(v.channelTitle || ''),
       esc(v.durationLabel || ''),
       '조회수 ' + n(v.views),
-      v.publishedAt ? esc(kdate(v.publishedAt)) : ''
+      plabel
     ].filter(Boolean);
     var notices = (p.notices || []).length
       ? '<ul class="cut-notices">' + p.notices.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'
