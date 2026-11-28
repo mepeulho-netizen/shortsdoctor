@@ -160,6 +160,23 @@ function doGet(e) {
       if (!tv) throw err_('BAD_INPUT', '롱폼 영상 주소(v)가 비어 있습니다.');
       return out_({ ok: true, repurpose: repurposeCached_(String(tv)) });
     }
+    if (action === 'pageprobe') {
+      var pid = String(p.id || '');
+      var html = fetchText_('https://www.youtube.com/watch?v=' + pid + '&hl=ko&gl=KR');
+      var trs = null;
+      try { trs = jsonArrayAfter_(html, '"captionTracks":'); } catch (e2) { trs = null; }
+      var ht = null;
+      try { ht = jsonArrayAfter_(html, '"heatMarkers":'); } catch (e3) { ht = null; }
+      return out_({ ok: true, probe: {
+        bytes: html.length,
+        hasCaptionKey: html.indexOf('captionTracks') >= 0,
+        tracks: trs ? trs.length : 0,
+        heat: ht ? ht.length : 0,
+        hasPlayer: html.indexOf('ytInitialPlayerResponse') >= 0,
+        consent: html.indexOf('consent') >= 0,
+        head: str_(html.replace(/\s+/g, ' '), 400)
+      } });
+    }
     if (action === 'discover') {
       requireAdmin_(p.key);
       return out_({ ok: true, discover: getDiscover_(toInt_(p.limit, 300)) });
@@ -1451,22 +1468,25 @@ function pickCuts_(cands, ctx) {
 }
 
 /* ---------------- 9-5. 컷 문구 생성 ---------------- */
-function cutTitle_(ctx, w) {
+function cutTitle_(ctx, w, i) {
   var text = w.text || '';
   var num = firstNumPhrase_(text);
   var kws = topKeywords_(text, 3);
   var kw = kws.length ? kws[0].word : (topKeywords_(ctx.title, 2)[0] || {}).word || '';
   var base = (w.chapter && w.chapter.label) || (w.chapterIn && w.chapterIn.label) || '';
   base = String(base).replace(/^[\s\d.)\-–—]+/, '').replace(/[|｜/]+/g, ' ').trim();
+  var idx = (i || 0) % 3;
+  var tail = ['35초 핵심', '이건 알고 가야 합니다', '35초 정리'][idx];
+  if (w.dur) tail = tail.replace('35', String(Math.round(w.dur)));
   var t;
-  if (base && base.length <= 30) t = base + ' · ' + Math.round(w.dur) + '초 핵심';
+  if (base && base.length <= 22) t = base + ' · ' + tail;
   else if (num && kw) t = kw + ' ' + num + ', 마지막이 핵심';
   else if (kw) t = kw + ' 하나로 ' + Math.round(w.dur) + '초 정리';
   else t = shorten_(ctx.title, 20) + ' · ' + clock_(w.start) + ' 구간 핵심';
   return str_(t.replace(/\s+/g, ' ').trim(), 44);
 }
 
-function cutHook_(ctx, w) {
+function cutHook_(ctx, w, i) {
   var first = firstSentence_(w.text);
   if (first && first.length >= 8) {
     return { line: str_(first.replace(/^[\s"'“”]+|[\s"'“”]+$/g, ''), 60), source: '자막 실제 문장' };
@@ -1474,12 +1494,55 @@ function cutHook_(ctx, w) {
   if (w.stamp && w.stamp.text) {
     return { line: '여기 많이들 다시 봅니다 — “' + str_(w.stamp.text.replace(/^[\d:\s]+/, ''), 34) + '”', source: '댓글 반응' };
   }
+  var idx = (i || 0) % 3;
   if (w.chapter) {
-    return { line: '“' + w.chapter.label + '” — 여기서 갈립니다.', source: '챕터' };
+    var lb = w.chapter.label;
+    var lines = ['“' + lb + '” — 여기서 갈립니다.',
+      '지금부터 ' + Math.round(w.dur) + '초, ' + lb + '만 보세요.',
+      lb + ', 이 한 구간으로 정리합니다.'];
+    return { line: lines[idx], source: '챕터' };
   }
   var kw = (topKeywords_(ctx.title, 2)[0] || {}).word || '';
-  if (kw) return { line: '지금부터 ' + Math.round(w.dur) + '초, ' + kw + ' 하나만 보세요.', source: '제목 기반 제안' };
+  if (kw) {
+    var t2 = ['지금부터 ' + Math.round(w.dur) + '초, ' + kw + ' 하나만 보세요.',
+      kw + ' — 이 장면만 남기세요.',
+      '이 ' + Math.round(w.dur) + '초에 ' + kw + '가 다 있습니다.'];
+    return { line: t2[idx], source: '제목 기반 제안' };
+  }
   return { line: '지금부터 ' + Math.round(w.dur) + '초, 이 장면만 보세요.', source: '기본 제안' };
+}
+
+/* 고른 3컷이 한쪽에 몰리면 비어 있는 구역의 좋은 후보와 바꾼다 */
+function spreadCuts_(picked, cands, ctx) {
+  if (picked.length < 3) return picked;
+  var dur = ctx.durationSec;
+  var zoneOf = function (w) { return Math.min(2, Math.floor(w.start / dur * 3)); };
+  var overlap = function (w) {
+    for (var i = 0; i < picked.length; i++) {
+      var p = picked[i];
+      if (p === w) continue;
+      if (w.start < p.end + 2 && w.end > p.start - 2) return true;
+    }
+    return false;
+  };
+  for (var round = 0; round < 2; round++) {
+    var z = [0, 0, 0];
+    picked.forEach(function (w) { z[zoneOf(w)]++; });
+    var empty = z.indexOf(0);
+    if (empty < 0) break;
+    var zs = dur * empty / 3, ze = dur * (empty + 1) / 3;
+    var best = null;
+    cands.forEach(function (c) {
+      if (c.start < zs || c.end > ze) return;
+      if (!best || c.score > best.score) best = c;
+    });
+    if (!best || overlap(best)) break;
+    var worst = null, wi = -1;
+    picked.forEach(function (p, i) { if (!worst || p.score < worst.score) { worst = p; wi = i; } });
+    if (!worst || best.score < worst.score * 0.7) break;
+    picked[wi] = best;
+  }
+  return picked;
 }
 
 function cutReason_(ctx, w) {
@@ -1576,6 +1639,8 @@ function buildRepurpose_(raw) {
 
   var picked = pickCuts_(cands, ctx);
   if (!picked.length) throw err_('NO_SEGMENT', '구간을 계산하지 못했습니다.', '영상 길이를 확인해 주세요.');
+  picked = spreadCuts_(picked, cands, ctx);
+  picked.sort(function (a, b) { return a.start - b.start; });
 
   /* 시작을 실제 문장 시작에 맞춘다(±2초) */
   picked.forEach(function (w) {
@@ -1593,7 +1658,7 @@ function buildRepurpose_(raw) {
   });
 
   var cuts = picked.map(function (w, i) {
-    var hook = cutHook_(ctx, w);
+    var hook = cutHook_(ctx, w, i);
     return {
       no: i + 1,
       startSec: w.start,
@@ -1601,7 +1666,7 @@ function buildRepurpose_(raw) {
       durationSec: w.end - w.start,
       timeRange: clock_(w.start) + ' ~ ' + clock_(w.end),
       youtubeJumpUrl: 'https://youtu.be/' + vid + '?t=' + w.start,
-      suggestedTitle: cutTitle_(ctx, w),
+      suggestedTitle: cutTitle_(ctx, w, i),
       hookLine: hook.line,
       hookSource: hook.source,
       reason: cutReason_(ctx, w),
