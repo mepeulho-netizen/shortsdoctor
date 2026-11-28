@@ -13,6 +13,8 @@
 }
 .pg.hidden { display: none; }
 body.pg-on { overflow: hidden; }
+/* 잠금 상태에서는 서비스 화면 자체를 감춘다 (DOM 노출도 방지) */
+body.pg-on .topbar, body.pg-on main, body.pg-on .site-foot { display: none !important; }
 
 .pg-card {
   width: 100%; max-width: 430px;
