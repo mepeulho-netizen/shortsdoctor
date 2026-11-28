@@ -149,6 +149,83 @@ body.pg-on .topbar, body.pg-on main, body.pg-on .site-foot { display: none !impo
 }
 
 /* ------------------------------ 반응형 ------------------------------ */
+/* -------------------- v3.5 · 대행 신청 모달 -------------------- */
+.cut-upsell.slim {
+  margin: 22px 0 6px; padding: 18px 20px;
+  background: linear-gradient(120deg, #12213A 0%, #1B3254 100%);
+}
+.cut-upsell.slim h3 { font-size: 16.5px; margin: 7px 0 4px; }
+.cut-upsell.slim p { font-size: 12.8px; }
+
+.ag-prefill {
+  background: #F7FAFD; border: 1px solid #E2EAF3; border-radius: 14px;
+  padding: 12px 14px; margin: 4px 0 16px;
+}
+.ag-pre-label {
+  display: inline-block; font-size: 10.5px; font-weight: 800; letter-spacing: .04em;
+  color: #2E5AAC; background: #EAF0FA; border-radius: 999px; padding: 3px 9px;
+}
+.ag-pre-title { font-size: 14.5px; font-weight: 800; color: #0C1626; line-height: 1.4; margin: 8px 0 3px; }
+.ag-pre-url { display: block; font-size: 11.5px; color: #6B7B90; word-break: break-all; margin-bottom: 6px; }
+.ag-pre-cuts { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.ag-pre-cuts li {
+  font-size: 12.2px; font-weight: 700; color: #33465C; background: #fff;
+  border: 1px solid #E6EDF5; border-radius: 9px; padding: 6px 9px;
+}
+.ag-pre-note { display: block; font-size: 11.5px; color: #8A99AC; margin-top: 9px; }
+.ag-free { color: #0B7A5A; font-weight: 800; }
+
+.ag-pkgs { display: grid; gap: 8px; margin-top: 4px; }
+.ag-pkg {
+  text-align: left; width: 100%; cursor: pointer;
+  background: #fff; border: 1.5px solid #DDE6F0; border-radius: 13px; padding: 11px 13px;
+  display: flex; flex-direction: column; gap: 3px; transition: border-color .12s, background .12s, box-shadow .12s;
+}
+.ag-pkg:hover { border-color: #B9CBE0; }
+.ag-pkg.on { border-color: var(--brand, #FF2E5B); background: #FFF7F9; box-shadow: 0 0 0 3px rgba(255, 46, 91, .10); }
+.ag-pkg-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ag-pkg-top b { font-size: 14px; font-weight: 800; color: #0C1626; letter-spacing: -.02em; }
+.ag-price {
+  font-style: normal; flex: 0 0 auto; font-size: 11.5px; font-weight: 800;
+  color: #0B7A5A; background: #EAF7F1; border-radius: 999px; padding: 3px 9px; white-space: nowrap;
+}
+.ag-pkg.on .ag-price { background: #DDF3E9; }
+.ag-pkg-desc { font-size: 12.3px; color: #5B6B80; line-height: 1.45; }
+
+.ag-styles { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 4px; }
+.ag-style {
+  cursor: pointer; font-size: 12.5px; font-weight: 700; color: #4A5C73;
+  background: #F1F5FA; border: 1.5px solid transparent; border-radius: 999px; padding: 8px 13px;
+}
+.ag-style.on { background: #FFF1F4; border-color: var(--brand, #FF2E5B); color: #B3123B; }
+
+.ag-consent { display: flex; gap: 9px; align-items: flex-start; margin: 4px 0 2px; font-size: 12.8px; color: #33465C; cursor: pointer; }
+.ag-consent input { width: 17px; height: 17px; margin-top: 1px; accent-color: var(--brand, #FF2E5B); flex: 0 0 auto; }
+.req { font-style: normal; font-size: 10.5px; font-weight: 800; color: #B3123B; background: #FFF1F4; border-radius: 6px; padding: 1px 6px; margin-left: 4px; }
+.ag-privacy { margin: 8px 0 0; font-size: 11.8px; color: #6B7B90; }
+.ag-privacy summary { cursor: pointer; font-weight: 700; color: #2E5AAC; }
+.ag-privacy p { margin: 7px 0 0; line-height: 1.6; }
+
+.ag-done { text-align: center; padding: 6px 2px 2px; }
+.ag-done-icon {
+  width: 54px; height: 54px; border-radius: 50%; margin: 4px auto 10px;
+  display: flex; align-items: center; justify-content: center;
+  background: #EAF7F1; color: #0B7A5A;
+}
+.ag-done h2 { font-size: 20px; font-weight: 800; color: #0C1626; letter-spacing: -.03em; }
+.ag-receipt {
+  display: inline-block; margin: 10px 0 12px; font-size: 13px; color: #5B6B80;
+  background: #F7FAFD; border: 1px dashed #C9D4E2; border-radius: 10px; padding: 8px 14px;
+}
+.ag-receipt b { font-size: 15px; color: #0C1626; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+.ag-dup { font-size: 12px; color: #8A5A00; background: #FFFBEB; border: 1px solid #FCE7B2; border-radius: 9px; padding: 8px 11px; margin-top: 8px; }
+.ag-done .modal-actions { justify-content: center; }
+
+@media (max-width: 620px) {
+  .ag-pkg-top b { font-size: 13.4px; }
+  .cut-upsell.slim { padding: 16px; }
+}
+
 @media (max-width: 980px) {
   .cut-grid { grid-template-columns: 1fr; }
   .cut-thumb { width: 180px; }
