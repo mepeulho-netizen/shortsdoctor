@@ -1,6 +1,6 @@
 /**
  * =====================================================================
- *  쇼츠닥터 (ShortsDoctor) · Google Apps Script 백엔드  v2.0.0
+ *  쇼츠닥터 (ShortsDoctor) · Google Apps Script 백엔드  v3.0.0
  * ---------------------------------------------------------------------
  *  하는 일
  *   1) doGet  : YouTube Data API v3 프록시 + 시트 24시간 캐싱 + 관리자 조회
@@ -8,6 +8,7 @@
  *               · action=video     영상 1개 → 소속 채널 진단
  *               · action=search    키워드 '떡상 쇼츠' 검색 (기간·정렬·기대 조회수 범위)
  *               · action=comments  터진 영상 베스트 댓글 10개
+ *               · action=repurpose 롱폼 1편 → 쇼츠 3컷(구간·제목·첫3초·근거)
  *               · action=discover  발굴채널(공개 연락처) 조회 [관리자]
  *               · action=stats / leads / logs [관리자]
  *   2) doPost : 진단로그 / 리드DB 자동 저장 (중복 체크 포함)
@@ -35,7 +36,7 @@ var SHEET_LEAD = '리드DB';
 var SHEET_CACHE = 'API캐시';
 var SHEET_DISC = '발굴채널';
 var SS_NAME = '쇼츠닥터_DB';
-var VERSION = '2.0.0';
+var VERSION = '3.0.0';
 
 var HEAD_LOG = ['로그ID', '일시', '이벤트', '채널ID', '채널명', '채널URL', '구독자', '점수', '등급',
   '떡상배율', '주당업로드', '참여율', '데이터소스', 'utm_source', 'utm_medium', 'utm_campaign',
@@ -134,7 +135,7 @@ function doGet(e) {
     if (action === 'ping') {
       return out_({
         ok: true, service: '쇼츠닥터', version: VERSION,
-        features: ['channel', 'video', 'search', 'comments', 'discover', 'stats', 'leads', 'logs'],
+        features: ['channel', 'video', 'search', 'comments', 'repurpose', 'discover', 'stats', 'leads', 'logs'],
         time: new Date().toISOString()
       });
     }
@@ -153,6 +154,11 @@ function doGet(e) {
     if (action === 'comments') {
       if (!p.id) throw err_('BAD_INPUT', '영상 ID가 비어 있습니다.');
       return out_({ ok: true, comments: commentsCached_(String(p.id)) });
+    }
+    if (action === 'repurpose') {
+      var tv = p.v || p.id || p.q;
+      if (!tv) throw err_('BAD_INPUT', '롱폼 영상 주소(v)가 비어 있습니다.');
+      return out_({ ok: true, repurpose: repurposeCached_(String(tv)) });
     }
     if (action === 'discover') {
       requireAdmin_(p.key);
@@ -963,4 +969,704 @@ function selfTest() {
   Logger.log('댓글: %s개 / 첫 댓글 %s', c.items.length, c.items[0] ? c.items[0].text.slice(0, 40) : '-');
   Logger.log('발굴채널: %s행', getDiscover_(300).length);
   Logger.log('소요 %sms', Date.now() - t0);
+}
+
+/* =====================================================================
+   9. v3 · 롱폼 → 쇼츠 3컷 추출 (action=repurpose)
+   ---------------------------------------------------------------------
+   · 유료 LLM·GPU 인코딩 없이 videos.list(1u) + channels.list(1u) +
+     commentThreads.list(1u) = 3유닛, 그리고 공개 페이지의 자막 타임코드와
+     '다시 본 구간(heatmap)' 만 사용한다.
+   · 세 신호를 점수화한다.
+       ① 댓글이 직접 찍은 타임스탬프 + 좋아요(반응)
+       ② 설명란 챕터 전환점 / 다시 본 구간(있으면)
+       ③ 자막 내 후킹·반전·숫자·질문 밀도
+   · 자막·챕터·댓글이 모두 막혀도 영상 길이 균등 분할 + 제목 기반 제안으로
+     반드시 3컷을 만든다(빈 화면·오류 없음).
+   ===================================================================== */
+var CUT_MIN_SEC = 25;
+var CUT_MAX_SEC = 55;
+var CUT_TARGETS = [28, 35, 42, 50];
+var CUT_WEIGHTS = { comment: 30, heat: 25, hook: 20, chapter: 15, fit: 10 };
+var CUT_HOOKS = ['근데', '그런데', '하지만', '사실', '진짜', '결국', '문제는', '이유는', '때문에',
+  '비밀', '핵심', '중요한', '실수', '잘못', '절대', '무조건', '모르면', '대부분', '반대로',
+  '방법', '순서', '차이', '포인트', '주의', '경고', '공식', '꿀팁', '정답', '오답', '정리',
+  '처음', '마지막', '이게', '이거', '여기서'];
+var CUT_NUM_RE = /(\d+)\s*(가지|개|명|번|초|분|원|만원|퍼센트|%|배|년|개월|일|주|시간|회)/g;
+var CUT_COUNT_RE = /(\d+)\s*(가지|개|명|단계|번|회|%|퍼센트|배)/;
+var CUT_STOP = {
+  '그리고': 1, '그래서': 1, '그러면': 1, '이제': 1, '좀': 1, '잘': 1, '너무': 1, '진짜': 1,
+  '완전': 1, '그냥': 1, '이거': 1, '저거': 1, '그거': 1, '여러분': 1, '우리': 1, '제가': 1,
+  '저는': 1, '제가': 1, '이런': 1, '저런': 1, '그런': 1, '합니다': 1, '있습니다': 1,
+  '없습니다': 1, '됩니다': 1, '하는데': 1, '있어요': 1, '없어요': 1, '같아요': 1, '보세요': 1,
+  '영상': 1, '구독': 1, '좋아요': 1, '댓글': 1, '알림': 1, '유튜브': 1, '채널': 1,
+  '오늘': 1, '지금': 1, '다음': 1, '다시': 1, '정말': 1, '아니': 1, '그게': 1, '그건': 1,
+  '이건': 1, '저는': 1, '하면': 1, '해서': 1, '있고': 1, '없고': 1, '같은': 1, '다른': 1,
+  '번째': 1, '번째는': 1, '번째로': 1, '첫': 1, '두': 1, '세': 1, '네': 1, '한': 1, '거의': 1
+};
+
+/* ---------------- 9-1. 입력 해석 · 시간 표기 ---------------- */
+function parseVideoId_(raw) {
+  var s = String(raw || '').trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+  var m;
+  if ((m = /youtu\.be\/([A-Za-z0-9_-]{11})/.exec(s))) return m[1];
+  if ((m = /[?&]v=([A-Za-z0-9_-]{11})/.exec(s))) return m[1];
+  if ((m = /\/live\/([A-Za-z0-9_-]{11})/.exec(s))) return m[1];
+  if ((m = /\/(?:shorts|embed|v)\/([A-Za-z0-9_-]{11})/.exec(s))) return m[1];
+  throw err_('BAD_INPUT', '유튜브 영상 주소를 해석하지 못했습니다.',
+    'youtube.com/watch?v=… · youtu.be/… · youtube.com/live/… 형식으로 넣어 주세요.');
+}
+
+function clock_(sec) {
+  sec = Math.max(0, Math.round(Number(sec) || 0));
+  var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  var two = function (n) { return (n < 10 ? '0' : '') + n; };
+  return h > 0 ? h + ':' + two(m) + ':' + two(s) : two(m) + ':' + two(s);
+}
+function clamp01_(v) {
+  v = Number(v) || 0;
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+function comma_(n) {
+  var s = String(Math.round(Number(n) || 0));
+  return s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+/* ---------------- 9-2. 공개 페이지에서 자막 · 다시 본 구간 ---------------- */
+function fetchText_(url, referer) {
+  var heads = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+    'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7'
+  };
+  if (referer) heads.Referer = referer;
+  try {
+    var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true, headers: heads });
+    if (res.getResponseCode() >= 400) return '';
+    return res.getContentText() || '';
+  } catch (e) {
+    return '';
+  }
+}
+
+/* "key":[ ... ] 형태의 JSON 배열만 안전하게 잘라낸다 (따옴표·중첩 고려) */
+function jsonArrayAfter_(text, key) {
+  var i = text.indexOf(key);
+  if (i < 0) return null;
+  var s = text.indexOf('[', i + key.length);
+  if (s < 0) return null;
+  var depth = 0, inStr = false, esc = false;
+  for (var j = s; j < text.length; j++) {
+    var c = text.charAt(j);
+    if (inStr) {
+      if (esc) { esc = false; }
+      else if (c === '\\') { esc = true; }
+      else if (c === '"') { inStr = false; }
+      continue;
+    }
+    if (c === '"') { inStr = true; }
+    else if (c === '[' || c === '{') { depth++; }
+    else if (c === ']' || c === '}') {
+      depth--;
+      if (depth === 0) {
+        try { return JSON.parse(text.slice(s, j + 1)); } catch (e) { return null; }
+      }
+    }
+  }
+  return null;
+}
+
+function pickCaptionTrack_(tracks) {
+  if (!tracks || !tracks.length) return null;
+  var best = null, bestScore = -1;
+  for (var i = 0; i < tracks.length; i++) {
+    var t = tracks[i] || {};
+    var lang = String(t.languageCode || '').toLowerCase();
+    var score = 0;
+    if (lang === 'ko') score += 10;
+    else if (lang.indexOf('ko-') === 0) score += 8;
+    else if (lang.indexOf('en') === 0) score += 2;
+    if (t.kind !== 'asr') score += 3;           /* 사람이 단 자막 우선 */
+    if (t.isTranslatable) score += 0;
+    if (score > bestScore) { bestScore = score; best = t; }
+  }
+  return best;
+}
+
+function segmentsFromJson3_(txt) {
+  var out = [];
+  if (!txt) return out;
+  var j = null;
+  try { j = JSON.parse(txt); } catch (e) { return out; }
+  (j.events || []).forEach(function (e) {
+    if (!e || !e.segs) return;
+    var t = '';
+    (e.segs).forEach(function (s) { t += (s && s.utf8) || ''; });
+    t = t.replace(/\s+/g, ' ').trim();
+    if (!t) return;
+    out.push({ t: Math.round((Number(e.tStartMs) || 0) / 1000), d: Math.round((Number(e.dDurationMs) || 0) / 1000), text: t });
+  });
+  return out;
+}
+
+function segmentsFromXml_(txt) {
+  var out = [];
+  if (!txt) return out;
+  var re = /<text[^>]*\bstart="([\d.]+)"[^>]*?(?:\bdur="([\d.]+)")?[^>]*>([\s\S]*?)<\/text>/g;
+  var m;
+  while ((m = re.exec(txt))) {
+    var t = String(m[3] || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    out.push({ t: Math.round(Number(m[1]) || 0), d: Math.round(Number(m[2]) || 0), text: t });
+  }
+  return out;
+}
+
+/* 자막 큐를 문장 단위로 묶는다 (구두점 최대 140자) */
+function toSentences_(segs) {
+  var out = [], cur = null;
+  (segs || []).forEach(function (s) {
+    if (!s.text) return;
+    if (!cur) {
+      cur = { start: s.t, end: s.t + Math.max(s.d, 1), text: s.text };
+    } else {
+      cur.text += (/[.?!,]$/.test(cur.text) ? ' ' : ' ') + s.text;
+      cur.end = Math.max(cur.end, s.t + Math.max(s.d, 1));
+    }
+    if (/[.?!]$/.test(cur.text) || cur.text.length >= 140) {
+      out.push(cur);
+      cur = null;
+    }
+  });
+  if (cur) out.push(cur);
+  return out.map(function (x) {
+    return { start: x.start, end: Math.max(x.end, x.start + 1), text: x.text.replace(/\s+/g, ' ').trim() };
+  });
+}
+
+function fetchPageSignals_(videoId) {
+  var out = {
+    transcript: [], sentences: [], source: '', lang: '', tracks: 0,
+    heat: [], pageBytes: 0
+  };
+  var html = fetchText_('https://www.youtube.com/watch?v=' + encodeURIComponent(videoId) + '&hl=ko&gl=KR');
+  if (!html) return out;
+  out.pageBytes = html.length;
+
+  /* 다시 본 구간(most replayed) 히트맵 — 있으면 최고의 인기 신호 */
+  try {
+    var heat = jsonArrayAfter_(html, '"heatMarkers":');
+    if (heat && heat.length) {
+      out.heat = heat.map(function (o) {
+        var r = (o && (o.heatMarkerRenderer || o)) || {};
+        return {
+          start: Math.round((Number(r.timeRangeStartMillis) || 0) / 1000),
+          dur: Math.max(1, Math.round((Number(r.markerDurationMillis) || 0) / 1000)),
+          score: clamp01_(Number(r.intensityScoreNormalized) || 0)
+        };
+      });
+    }
+  } catch (e) { /* 히트맵 없음 */ }
+
+  /* 자막 트랙 */
+  var tracks = null;
+  try { tracks = jsonArrayAfter_(html, '"captionTracks":'); } catch (e) { tracks = null; }
+  if (!tracks || !tracks.length) return out;
+  out.tracks = tracks.length;
+
+  var tr = pickCaptionTrack_(tracks);
+  if (!tr || !tr.baseUrl) return out;
+  out.lang = tr.languageCode || '';
+
+  var segs = [];
+  var urls = [
+    tr.baseUrl + '&fmt=json3',
+    tr.baseUrl,
+    'https://www.youtube.com/api/timedtext?lang=' + encodeURIComponent(tr.languageCode || 'ko') + '&v=' + videoId + '&fmt=json3',
+    'https://video.google.com/timedtext?lang=' + encodeURIComponent(tr.languageCode || 'ko') + '&v=' + videoId
+  ];
+  for (var i = 0; i < urls.length && !segs.length; i++) {
+    var body = fetchText_(urls[i], 'https://www.youtube.com/watch?v=' + videoId);
+    if (!body) continue;
+    segs = /^\s*\{/.test(body) ? segmentsFromJson3_(body) : segmentsFromXml_(body);
+    if (segs.length) out.source = (i === 0 ? 'timedtext-json3' : i === 1 ? 'timedtext-xml' : 'timedtext-fallback');
+  }
+  if (!segs.length) return out;
+  out.transcript = segs;
+  out.sentences = toSentences_(segs);
+  return out;
+}
+
+/* ---------------- 9-3. 설명란 챕터 · 댓글 타임스탬프 ---------------- */
+function parseChapters_(desc, durationSec) {
+  var lines = String(desc || '').split(/\r?\n/);
+  var out = [];
+  for (var i = 0; i < lines.length; i++) {
+    var m = /^\s*(?:[-•*·]\s*)?[(\[]?(\d{1,2}):([0-5]\d)(?::([0-5]\d))?[)\]]?\s*[-–—:.)·]?\s*(.+)$/.exec(lines[i]);
+    if (!m) continue;
+    var h = m[3] != null ? Number(m[1]) : 0;
+    var mi = m[3] != null ? Number(m[2]) : Number(m[1]);
+    var se = m[3] != null ? Number(m[3]) : Number(m[2]);
+    var sec = h * 3600 + mi * 60 + se;
+    if (sec > durationSec + 5) continue;
+    var label = String(m[4] || '').replace(/^[\s\-–—:.)·]+/, '').replace(/\s+/g, ' ').trim();
+    if (!label || label.length < 2) continue;
+    if (out.length && sec <= out[out.length - 1].start) continue;
+    out.push({ start: sec, label: str_(label, 80) });
+  }
+  return out.length >= 2 ? out : [];
+}
+
+function parseStamps_(comments) {
+  var out = [];
+  (comments || []).forEach(function (c) {
+    var re = /(?:^|[^\d:])(\d{1,2}):([0-5]\d)(?::([0-5]\d))?(?![\d])/g, m;
+    while ((m = re.exec(c.text))) {
+      var h = m[3] != null ? Number(m[1]) : 0;
+      var mi = m[3] != null ? Number(m[2]) : Number(m[1]);
+      var se = m[3] != null ? Number(m[3]) : Number(m[2]);
+      var sec = h * 3600 + mi * 60 + se;
+      if (sec < 1) continue;
+      out.push({ sec: sec, likes: Number(c.likes) || 0, author: c.author || '', text: str_(c.text, 300) });
+    }
+  });
+  return out;
+}
+
+function commentsForCuts_(videoId) {
+  var key = 'cm30:' + String(videoId).toLowerCase();
+  var hit = cacheGet_(key);
+  if (hit) return hit;
+  var data = yt_('commentThreads', {
+    part: 'snippet', videoId: videoId, order: 'relevance', maxResults: 30, textFormat: 'plainText'
+  });
+  var items = [];
+  (data.items || []).forEach(function (t) {
+    var top = (t.snippet && t.snippet.topLevelComment && t.snippet.topLevelComment.snippet) || {};
+    var text = String(top.textDisplay || '').replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    items.push({
+      author: top.authorDisplayName || '',
+      text: text.slice(0, 400),
+      likes: Number(top.likeCount || 0),
+      publishedAt: top.publishedAt || ''
+    });
+  });
+  var payload = { videoId: videoId, total: Number((data.pageInfo && data.pageInfo.totalResults) || items.length), items: items, fetchedAt: new Date().toISOString() };
+  cacheSet_(key, payload);
+  return payload;
+}
+
+/* ---------------- 9-4. 구간 점수화 ---------------- */
+function textInRange_(sentences, start, end) {
+  var parts = [];
+  (sentences || []).forEach(function (s) {
+    if (s.end <= start || s.start >= end) return;
+    parts.push(s.text);
+  });
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function countWords_(text, words) {
+  var n = 0;
+  for (var i = 0; i < words.length; i++) {
+    var w = words[i];
+    var idx = 0;
+    while ((idx = text.indexOf(w, idx)) >= 0) { n++; idx += w.length; }
+  }
+  return n;
+}
+
+function topKeywords_(text, limit) {
+  var count = {}, order = [];
+  String(text || '').toLowerCase()
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[^0-9a-z\uAC00-\uD7A3\s]/g, ' ')
+    .split(/\s+/).forEach(function (w) {
+      if (!w || w.length < 2) return;
+      if (/^[0-9]+$/.test(w)) return;
+      if (CUT_STOP[w]) return;
+      if (count[w] == null) { count[w] = 0; order.push(w); }
+      count[w]++;
+    });
+  return order.map(function (w) { return { word: w, count: count[w] }; })
+    .filter(function (x) { return x.count >= 2; })
+    .sort(function (a, b) { return (b.count - a.count) || (b.word.length - a.word.length); })
+    .slice(0, limit || 5);
+}
+
+function firstNumPhrase_(text) {
+  var m = CUT_COUNT_RE.exec(String(text || ''));
+  if (!m) return '';
+  return m[1] + m[2];
+}
+
+/* 단어 중간에서 잘리지 않게 줄인다 */
+function shorten_(text, max) {
+  var s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (s.length <= max) return s;
+  var cut = s.slice(0, max);
+  var sp = cut.lastIndexOf(' ');
+  if (sp > max * 0.5) cut = cut.slice(0, sp);
+  return cut.replace(/[,.\-·]+$/, '').trim();
+}
+
+function firstSentence_(text) {
+  var s = String(text || '').trim();
+  if (!s) return '';
+  var m = /^(.{8,90}?[.?!])\s/.exec(s);
+  if (m) return m[1];
+  var cut = s.slice(0, 46);
+  var sp = cut.lastIndexOf(' ');
+  return (sp > 12 ? cut.slice(0, sp) : cut).trim();
+}
+
+function chapterAt_(chapters, sec) {
+  var out = null;
+  (chapters || []).forEach(function (c) { if (c.start <= sec + 1) out = c; });
+  return out;
+}
+
+function candidateStarts_(ctx) {
+  var map = {}, list = [];
+  var add = function (sec, tag) {
+    sec = Math.round(sec);
+    if (sec < 0 || sec > ctx.durationSec - CUT_MIN_SEC) return;
+    if (map[sec] == null) { map[sec] = { sec: sec, tags: [] }; list.push(map[sec]); }
+    if (map[sec].tags.indexOf(tag) < 0) map[sec].tags.push(tag);
+  };
+  ctx.chapters.forEach(function (c) { add(c.start, 'chapter'); });
+  ctx.stamps.forEach(function (s) { add(s.sec - 1, 'comment'); add(s.sec, 'comment'); });
+  ctx.heat.slice().sort(function (a, b) { return b.score - a.score; }).slice(0, 8)
+    .forEach(function (h) { add(h.start, 'heat'); });
+  if (ctx.sentences.length) {
+    ctx.sentences.forEach(function (s) { add(s.start, 'sentence'); });
+  }
+  var step = Math.max(10, Math.round(ctx.durationSec / 14));
+  for (var t = Math.round(ctx.durationSec * 0.04); t < ctx.durationSec - CUT_MIN_SEC; t += step) add(t, 'grid');
+  return list;
+}
+
+function evalWindow_(ctx, start, dur) {
+  var end = start + dur;
+  var w = { start: start, end: end, dur: dur, parts: {}, tags: [] };
+
+  /* ① 댓글 타임스탬프 */
+  if (ctx.stamps.length) {
+    var wsum = 0, cnt = 0, likes = 0;
+    ctx.stamps.forEach(function (x) {
+      if (x.sec >= start - 3 && x.sec <= end) {
+        wsum += Math.log(1 + x.likes);
+        likes += x.likes;
+        cnt++;
+        if (!w.stamp) w.stamp = x;
+      }
+    });
+    w.parts.comment = clamp01_(0.55 * Math.min(1, wsum / 5) + 0.45 * Math.min(1, cnt / 3));
+    w.commentN = cnt;
+    w.commentLikes = likes;
+  }
+
+  /* ② 다시 본 구간 */
+  if (ctx.heat.length) {
+    var hs = 0, ov = 0;
+    ctx.heat.forEach(function (h) {
+      var he = h.start + h.dur;
+      var o = Math.min(he, end) - Math.max(h.start, start);
+      if (o > 0) { hs += h.score * o; ov += o; }
+    });
+    w.heatAvg = ov ? hs / ov : 0;
+    w.parts.heat = ov ? clamp01_(w.heatAvg / Math.max(ctx.heatMax, 0.01)) : 0;
+  }
+
+  /* ③ 자막 */
+  var text = ctx.sentences.length ? textInRange_(ctx.sentences, start, end) : '';
+  w.text = text;
+  if (ctx.sentences.length) {
+    var hooks = countWords_(text, CUT_HOOKS);
+    var nums = (text.match(CUT_NUM_RE) || []).length;
+    var qs = (text.match(/[?？]/g) || []).length;
+    var density = (hooks + nums * 1.4 + qs * 1.2) / Math.max(1, dur / 10);
+    w.parts.hook = text.length < 20 ? 0 : clamp01_(density / 3.2);
+    w.hookCounts = { hooks: hooks, nums: nums, qs: qs };
+  }
+
+  /* ④ 챕터 */
+  var chStart = null;
+  ctx.chapters.forEach(function (c) {
+    if (Math.abs(c.start - start) <= 3 && (!chStart || Math.abs(c.start - start) < Math.abs(chStart.start - start))) chStart = c;
+  });
+  var chIn = chapterAt_(ctx.chapters, start);
+  w.chapter = chStart;
+  w.chapterIn = chIn;
+  if (ctx.chapters.length) {
+    var kws = chIn ? topKeywords_(chIn.label, 3).length : 0;
+    w.parts.chapter = clamp01_((chStart ? 0.65 : 0) + (kws ? 0.35 : 0.1));
+  }
+
+  /* ⑤ 구간 적합도 (인트로·아웃트로 회피) */
+  var fit = 1;
+  if (start < 6) fit = 0.4;
+  else if (start < 12) fit = 0.75;
+  if (end > ctx.durationSec - 12) fit = Math.min(fit, 0.55);
+  w.parts.fit = fit;
+
+  /* 사용 가능한 신호만으로 가중 평균 (없는 신호는 비중 재분배) */
+  var total = 0, wsum2 = 0;
+  Object.keys(CUT_WEIGHTS).forEach(function (k) {
+    if (w.parts[k] == null) return;
+    total += w.parts[k] * CUT_WEIGHTS[k];
+    wsum2 += CUT_WEIGHTS[k];
+  });
+  w.score = wsum2 ? total / wsum2 : 0;
+  /* 28~50초 중 35~42초를 살짝 선호(시청 유지·쇼츠 알고리즘의 검증 구간) */
+  var pref = { 28: 0.95, 35: 1, 42: 1, 50: 0.97 };
+  if (pref[dur] != null) w.score *= pref[dur];
+  w.tags = [];
+  return w;
+}
+
+function pickCuts_(cands, ctx) {
+  var sorted = cands.slice().sort(function (a, b) { return b.score - a.score; });
+  var picked = [];
+  var gap = 6;
+  var tryPick = function (minGap) {
+    sorted.forEach(function (c) {
+      if (picked.length >= 3) return;
+      for (var i = 0; i < picked.length; i++) {
+        var p = picked[i];
+        if (c.start < p.end + minGap && c.end > p.start - minGap) return;
+      }
+      picked.push(c);
+    });
+  };
+  tryPick(gap);
+  if (picked.length < 3) tryPick(0);
+  picked.sort(function (a, b) { return a.start - b.start; });
+  return picked.slice(0, 3);
+}
+
+/* ---------------- 9-5. 컷 문구 생성 ---------------- */
+function cutTitle_(ctx, w) {
+  var text = w.text || '';
+  var num = firstNumPhrase_(text);
+  var kws = topKeywords_(text, 3);
+  var kw = kws.length ? kws[0].word : (topKeywords_(ctx.title, 2)[0] || {}).word || '';
+  var base = (w.chapter && w.chapter.label) || (w.chapterIn && w.chapterIn.label) || '';
+  base = String(base).replace(/^[\s\d.)\-–—]+/, '').replace(/[|｜/]+/g, ' ').trim();
+  var t;
+  if (base && base.length <= 30) t = base + ' · ' + Math.round(w.dur) + '초 핵심';
+  else if (num && kw) t = kw + ' ' + num + ', 마지막이 핵심';
+  else if (kw) t = kw + ' 하나로 ' + Math.round(w.dur) + '초 정리';
+  else t = shorten_(ctx.title, 20) + ' · ' + clock_(w.start) + ' 구간 핵심';
+  return str_(t.replace(/\s+/g, ' ').trim(), 44);
+}
+
+function cutHook_(ctx, w) {
+  var first = firstSentence_(w.text);
+  if (first && first.length >= 8) {
+    return { line: str_(first.replace(/^[\s"'“”]+|[\s"'“”]+$/g, ''), 60), source: '자막 실제 문장' };
+  }
+  if (w.stamp && w.stamp.text) {
+    return { line: '여기 많이들 다시 봅니다 — “' + str_(w.stamp.text.replace(/^[\d:\s]+/, ''), 34) + '”', source: '댓글 반응' };
+  }
+  if (w.chapter) {
+    return { line: '“' + w.chapter.label + '” — 여기서 갈립니다.', source: '챕터' };
+  }
+  var kw = (topKeywords_(ctx.title, 2)[0] || {}).word || '';
+  if (kw) return { line: '지금부터 ' + Math.round(w.dur) + '초, ' + kw + ' 하나만 보세요.', source: '제목 기반 제안' };
+  return { line: '지금부터 ' + Math.round(w.dur) + '초, 이 장면만 보세요.', source: '기본 제안' };
+}
+
+function cutReason_(ctx, w) {
+  var parts = [];
+  if (w.commentN) {
+    parts.push('댓글 타임스탬프 ' + w.commentN + '건(좋아요 ' + comma_(w.commentLikes) + ')');
+  }
+  if (w.parts.heat != null && w.parts.heat >= 0.35) {
+    parts.push('다시 본 구간 집중도 ' + Math.round(w.parts.heat * 100) + '%');
+  }
+  if (w.chapter) {
+    parts.push('설명란 챕터 “' + w.chapter.label + '” 시작점');
+  }
+  if (w.hookCounts && (w.hookCounts.hooks + w.hookCounts.nums + w.hookCounts.qs) > 0) {
+    parts.push('자막 후킹어 ' + w.hookCounts.hooks + '회·숫자 ' + w.hookCounts.nums + '회·질문 ' + w.hookCounts.qs + '회');
+  }
+  if (!parts.length) {
+    parts.push(ctx.sentences.length ? '자막 흐름과 영상 길이를 기준으로 고른 구간'
+      : '영상 길이를 균등 분할한 구간(자막·챕터 없음)');
+  }
+  return parts.join(' · ');
+}
+
+function cutExcerpt_(ctx, w) {
+  if (w.text) return str_(w.text, 180) + (w.text.length > 180 ? '…' : '');
+  if (w.stamp) return str_(w.stamp.text, 160);
+  if (w.chapter) return '챕터: ' + w.chapter.label;
+  return '자막이 막힌 영상이라 ' + clock_(w.start) + '부터 ' + Math.round(w.dur) + '초 구간을 제안합니다.';
+}
+
+/* ---------------- 9-6. 메인 ---------------- */
+function buildRepurpose_(raw) {
+  var vid = parseVideoId_(raw);
+  var vres = yt_('videos', { part: 'snippet,contentDetails,statistics', id: vid });
+  var v = (vres.items || [])[0];
+  if (!v) throw err_('VIDEO_NOT_FOUND', '영상을 찾지 못했습니다.', '삭제·비공개 영상이거나 주소가 잘못되었습니다.');
+
+  var sn = v.snippet || {}, st = v.statistics || {};
+  var dur = isoToSec_(v.contentDetails && v.contentDetails.duration);
+  if (!dur || dur < 30) throw err_('TOO_SHORT', '30초 미만 영상은 쇼츠로 나눌 구간이 없습니다.', '1분 이상 롱폼 영상으로 시도해 주세요.');
+
+  var channel = null;
+  try {
+    var cres = yt_('channels', { part: 'snippet,statistics', id: sn.channelId });
+    channel = mapChannel_((cres.items || [])[0] || {});
+  } catch (e) {
+    channel = { id: sn.channelId, title: sn.channelTitle || '', subs: 0, contact: {}, customUrl: '' };
+  }
+  if (channel && channel.contact && (channel.contact.email || channel.contact.insta)) {
+    try { recordDiscovery_(channel, '롱폼3컷'); } catch (e) { /* 시트 오류는 무시 */ }
+  }
+
+  var notices = [];
+  var comments = [];
+  var commentsTotal = 0;
+  try {
+    var cpack = commentsForCuts_(vid);
+    comments = cpack.items || [];
+    commentsTotal = Number(cpack.total || comments.length);
+  } catch (e) {
+    notices.push(e.code === 'COMMENTS_DISABLED'
+      ? '이 영상은 댓글이 꺼져 있어 댓글 반응 신호를 건너뛰었습니다.'
+      : '댓글을 불러오지 못해 자막·챕터 신호만 사용했습니다.');
+  }
+
+  var page = fetchPageSignals_(vid);
+  if (!page.sentences.length) {
+    notices.push('자막을 가져오지 못해 챕터·댓글·길이 기준으로 구간을 잡았습니다. (영상에 자막이 없거나 공개 자막이 막힌 경우)');
+  }
+
+  var chapters = parseChapters_(sn.description || '', dur);
+  var stamps = parseStamps_(comments);
+  if (stamps.length) stamps.sort(function (a, b) { return b.likes - a.likes; });
+  if (stamps.length > 40) stamps = stamps.slice(0, 40);
+
+  var ctx = {
+    id: vid, durationSec: dur, title: sn.title || '', description: sn.description || '',
+    chapters: chapters, stamps: stamps, sentences: page.sentences,
+    heat: page.heat, heatMax: 0
+  };
+  page.heat.forEach(function (h) { if (h.score > ctx.heatMax) ctx.heatMax = h.score; });
+
+  if (dur < 150) notices.push('영상이 ' + clock_(dur) + '로 짧아 만들 수 있는 컷이 1~2개입니다.');
+
+  var cands = [];
+  candidateStarts_(ctx).forEach(function (c) {
+    CUT_TARGETS.forEach(function (d) {
+      if (c.sec + d > dur - 2) return;
+      var w = evalWindow_(ctx, c.sec, d);
+      cands.push(w);
+    });
+  });
+  if (!cands.length) throw err_('NO_SEGMENT', '구간을 계산하지 못했습니다.', '영상 길이를 확인해 주세요.');
+
+  var picked = pickCuts_(cands, ctx);
+  if (!picked.length) throw err_('NO_SEGMENT', '구간을 계산하지 못했습니다.', '영상 길이를 확인해 주세요.');
+
+  /* 시작을 실제 문장 시작에 맞춘다(±2초) */
+  picked.forEach(function (w) {
+    if (!ctx.sentences.length) return;
+    var best = null;
+    ctx.sentences.forEach(function (s) {
+      if (Math.abs(s.start - w.start) <= 2 && (!best || Math.abs(s.start - w.start) < Math.abs(best - w.start))) best = s.start;
+    });
+    if (best != null && best !== w.start) {
+      var shifted = evalWindow_(ctx, best, Math.min(CUT_MAX_SEC, Math.max(CUT_MIN_SEC, w.dur)));
+      shifted.pinned = true;
+      w.start = shifted.start; w.end = shifted.end; w.dur = shifted.dur;
+      w.text = shifted.text; w.parts = shifted.parts; w.score = shifted.score;
+    }
+  });
+
+  var cuts = picked.map(function (w, i) {
+    var hook = cutHook_(ctx, w);
+    return {
+      no: i + 1,
+      startSec: w.start,
+      endSec: w.end,
+      durationSec: w.end - w.start,
+      timeRange: clock_(w.start) + ' ~ ' + clock_(w.end),
+      youtubeJumpUrl: 'https://youtu.be/' + vid + '?t=' + w.start,
+      suggestedTitle: cutTitle_(ctx, w),
+      hookLine: hook.line,
+      hookSource: hook.source,
+      reason: cutReason_(ctx, w),
+      excerpt: cutExcerpt_(ctx, w),
+      score: Math.round(w.score * 100)
+    };
+  });
+
+  var vmeta = {
+    id: vid,
+    title: sn.title || '',
+    channelId: sn.channelId || '',
+    channelTitle: sn.channelTitle || (channel && channel.title) || '',
+    handle: (channel && channel.customUrl) || '',
+    thumb: (sn.thumbnails && (sn.thumbnails.medium || sn.thumbnails.high || sn.thumbnails.default) || {}).url || '',
+    durationSec: dur,
+    durationLabel: dur >= 3600 ? Math.floor(dur / 3600) + '시간 ' + Math.round((dur % 3600) / 60) + '분'
+      : Math.round(dur / 60) + '분 ' + (dur % 60 ? (dur % 60) + '초' : ''),
+    views: Number(st.viewCount || 0),
+    likes: Number(st.likeCount || 0),
+    comments: Number(st.commentCount || 0),
+    publishedAt: sn.publishedAt || '',
+    url: 'https://www.youtube.com/watch?v=' + vid
+  };
+
+  var payload = {
+    video: vmeta,
+    cuts: cuts,
+    signals: {
+      transcript: page.sentences.length > 0,
+      transcriptSource: page.source || '',
+      transcriptLang: page.lang || '',
+      transcriptSentences: page.sentences.length,
+      captionTracks: page.tracks,
+      chapters: chapters.length,
+      commentStamps: stamps.length,
+      comments: comments.length,
+      commentsTotal: commentsTotal,
+      heatmap: page.heat.length,
+      heatmapMax: Math.round(ctx.heatMax * 100)
+    },
+    notices: notices,
+    version: VERSION,
+    fetchedAt: new Date().toISOString()
+  };
+  return payload;
+}
+
+function repurposeCached_(raw) {
+  var vid = parseVideoId_(raw);
+  var key = 'rp:' + vid;
+  var hit = cacheGet_(key);
+  if (hit) { hit.cached = true; return hit; }
+
+  var payload = buildRepurpose_(raw);
+  cacheSet_(key, payload);
+
+  try {
+    saveLog_({
+      event: '리퍼포징', logId: 'RP-' + Date.now(),
+      channelId: payload.video.channelId, channelTitle: payload.video.channelTitle,
+      channelUrl: payload.video.url, subs: 0, score: payload.cuts.length, grade: '',
+      outlier: 0, weekly: 0, engagement: 0, dataSource: 'proxy',
+      ref: payload.video.id, page: '롱폼→쇼츠 3컷'
+    });
+  } catch (e) { /* 로그 실패가 결과를 막지 않는다 */ }
+  return payload;
 }
