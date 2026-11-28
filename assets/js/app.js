@@ -1,0 +1,569 @@
+/* =====================================================================
+   앱 컨트롤러 — 화면 전환 · 진단 실행 · 게이트 · 모달 · 이벤트 배선
+   ===================================================================== */
+(function (root) {
+  'use strict';
+
+  var doc = root.document;
+  var CFG = root.SD_CONFIG || {};
+  var UI = root.SD_UI;
+  var S = root.SD_STORE;
+  var API = root.SD_API;
+  var SD = root.SD;
+
+  var state = {
+    view: 'home',
+    input: '',
+    channel: null,
+    result: null,
+    unlocked: false,
+    userType: '',
+    lastError: null,
+    busy: false
+  };
+
+  function el(id) { return doc.getElementById(id); }
+  function show(view) {
+    state.view = view;
+    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin'].forEach(function (v) {
+      var node = el(v);
+      if (node) node.classList.toggle('hidden', v !== ('view' + view.charAt(0).toUpperCase() + view.slice(1)));
+    });
+    if (view !== 'result') root.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function showId(viewId) {
+    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin'].forEach(function (v) {
+      var node = el(v);
+      if (node) node.classList.toggle('hidden', v !== viewId);
+    });
+    state.view = viewId.replace('view', '').toLowerCase();
+  }
+
+  /* ------------------------------ 모드 표시 ------------------------------ */
+  function paintMode() {
+    var m = API.mode();
+    var label = API.modeLabel(m);
+    [['modeChip', 'modeLabel'], ['resultModeChip', 'resultModeLabel']].forEach(function (pair) {
+      var chip = el(pair[0]), txt = el(pair[1]);
+      if (chip) chip.setAttribute('data-mode', m);
+      if (txt) txt.textContent = label;
+    });
+  }
+
+  /* ------------------------------ 모달 ------------------------------ */
+  function openModal(html, opts) {
+    var m = el('modal');
+    el('modalBody').innerHTML = html;
+    m.classList.remove('hidden');
+    doc.body.style.overflow = 'hidden';
+    var f = m.querySelector('[data-autofocus]');
+    if (f && f.focus) f.focus();
+    if (opts && opts.onOpen) opts.onOpen(m);
+  }
+  function closeModal() {
+    el('modal').classList.add('hidden');
+    el('modalBody').innerHTML = '';
+    doc.body.style.overflow = '';
+  }
+
+  function settingsModal() {
+    var s = API.settings();
+    var m = API.mode();
+    var html = '' +
+      '<h2 id="modalTitle">설정</h2>' +
+      '<p class="sub">API 키나 서버 주소를 넣으면 실제 채널을 진단합니다. 넣지 않으면 샘플 채널로 화면을 확인할 수 있습니다.</p>' +
+      '<div class="field" style="margin-bottom:14px">' +
+        '<label for="setBase">① Apps Script 웹앱 주소 <span class="opt">(권장)</span></label>' +
+        '<input id="setBase" type="text" placeholder="https://script.google.com/macros/s/.../exec" value="' + UI.esc(s.apiBase) + '" data-autofocus>' +
+        '<span class="hint">Code.gs 를 배포하면 나오는 /exec 주소. API 키를 사이트에 노출하지 않습니다.</span>' +
+      '</div>' +
+      '<div class="field" style="margin-bottom:14px">' +
+        '<label for="setKey">② YouTube Data API v3 키 <span class="opt">(간편 테스트)</span></label>' +
+        '<input id="setKey" type="text" placeholder="AIza..." value="' + UI.esc(s.apiKey) + '">' +
+        '<span class="hint">이 브라우저에만 저장됩니다. 배포용으로는 ①을 권장합니다.</span>' +
+      '</div>' +
+      '<div class="state-hint" style="font-size:12.5px">현재 모드: <b>' + UI.esc(API.modeLabel(m)) + '</b>' +
+        (m === 'demo' ? ' — 실제 채널을 진단하려면 위 둘 중 하나를 넣어 주세요.' : '') + '</div>' +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn btn-outline" id="setClear">연결 해제</button>' +
+        '<button type="button" class="btn btn-outline" data-close="1">닫기</button>' +
+        '<button type="button" class="btn btn-primary" id="setSave">저장</button>' +
+      '</div>';
+
+    openModal(html, {
+      onOpen: function (m2) {
+        m2.querySelector('#setSave').addEventListener('click', function () {
+          var base = m2.querySelector('#setBase').value.trim();
+          var key = m2.querySelector('#setKey').value.trim();
+          if (base && !/^https:\/\/script\.google\.com\//.test(base)) {
+            UI.toast('Apps Script 주소는 https://script.google.com/... 형식이어야 합니다.', 'error');
+            return;
+          }
+          API.saveSettings({ apiBase: base, apiKey: key });
+          paintMode();
+          closeModal();
+          UI.toast(key || base ? '설정을 저장했습니다. 이제 실제 채널을 진단할 수 있습니다.' : '샘플 모드로 돌아왔습니다.', 'ok');
+        });
+        m2.querySelector('#setClear').addEventListener('click', function () {
+          API.saveSettings({ apiBase: '', apiKey: '' });
+          m2.querySelector('#setBase').value = '';
+          m2.querySelector('#setKey').value = '';
+          paintMode();
+          UI.toast('연결을 해제했습니다. 샘플 모드로 동작합니다.');
+        });
+      }
+    });
+  }
+
+  function privacyHtml() {
+    var v = CFG.PRIVACY_VERSION || '2026-11-28';
+    return '' +
+      '<h2 id="modalTitle">개인정보 처리방침</h2>' +
+      '<p class="sub">시행일 ' + UI.esc(v) + ' · 쇼츠닥터(ShortsDoctor)</p>' +
+      '<div class="doc">' +
+      '<h3>1. 수집하는 항목</h3>' +
+      '<ul><li>필수: 이름(닉네임), 이메일, 운영 유형, 진단한 채널 정보(공개 데이터)</li>' +
+      '<li>선택: 연락처</li><li>자동 수집: 접속 경로(UTM), 유입 페이지, 진단 시각, 브라우저 세션 식별자</li></ul>' +
+      '<h3>2. 이용 목적</h3>' +
+      '<ul><li>진단 결과 및 개선 자료 발송</li><li>서비스 품질 개선과 통계 분석</li><li>동의한 경우에 한해 관련 서비스 안내</li></ul>' +
+      '<h3>3. 보유 기간</h3>' +
+      '<p>수집일로부터 2년 또는 동의 철회 시까지 보관하며, 이후 지체 없이 파기합니다.</p>' +
+      '<h3>4. 제3자 제공</h3>' +
+      '<p>이용자의 별도 동의 없이 개인정보를 제3자에게 제공하거나 판매하지 않습니다. 다만 법령에 따라 요구되는 경우는 예외로 합니다.</p>' +
+      '<h3>5. 처리 위탁</h3>' +
+      '<p>데이터 보관을 위해 Google Workspace(Google Sheets)를 이용하며, 해당 데이터는 운영자만 접근할 수 있습니다.</p>' +
+      '<h3>6. 이용자의 권리</h3>' +
+      '<p>언제든지 열람·정정·삭제·처리정지를 요청할 수 있으며, 수신 동의는 메일 하단의 해지 링크 또는 회신으로 철회할 수 있습니다.</p>' +
+      '<h3>7. 쿠키 및 저장소</h3>' +
+      '<p>서비스는 로그인 없이 동작하며, 입력값과 진단 기록 일부를 브라우저(localStorage)에 저장합니다. 브라우저 데이터를 지우면 함께 삭제됩니다.</p>' +
+      '<h3>8. YouTube API</h3>' +
+      '<p>이 서비스는 YouTube API 서비스 약관에 따라 공개 데이터만 조회하며, YouTube가 제공하지 않는 데이터를 임의로 생성하지 않습니다.</p>' +
+      '</div>';
+  }
+
+  function samplesModal() {
+    var list = root.SD_SAMPLES.all().map(function (ch) {
+      var r = SD.analyzeChannel(ch);
+      return '<button type="button" class="sample-row" data-sample="' + UI.esc(ch.handle.replace('@', '')) + '">' +
+        '<span class="avatar" style="width:42px;height:42px;border-radius:12px;font-size:16px">' + UI.esc(ch.title.slice(0, 1)) + '</span>' +
+        '<span style="flex:1;min-width:0"><b>' + UI.esc(ch.title) + '</b><span>' + UI.esc(ch.handle) + ' · 구독자 ' + UI.n(ch.subs) + '명</span></span>' +
+        '<span class="grade-pill g-' + r.score.grade + '" style="margin:0">' + r.score.grade + '</span>' +
+      '</button>';
+    }).join('');
+    openModal('<h2 id="modalTitle">샘플 채널</h2>' +
+      '<p class="sub">API 연결 없이 전체 기능을 확인할 수 있는 데모 데이터입니다. 실제 채널이 아닙니다.</p>' +
+      '<div class="sample-modal-list">' + list + '</div>');
+  }
+
+  /* ------------------------------ 진단 실행 ------------------------------ */
+  function setLoading(on, title, sub) {
+    if (title) el('loadingTitle').textContent = title;
+    if (sub) el('loadingSub').textContent = sub;
+    if (on) showId('viewLoading');
+  }
+
+  function run(raw) {
+    if (state.busy) return;
+    var input = String(raw || '').trim();
+    if (!input) {
+      el('homeError').textContent = '채널 주소나 쇼츠 링크를 입력해 주세요.';
+      el('inputUrl').focus();
+      return;
+    }
+    var parsed = SD.parseInput(input);
+    if (!parsed.ok) {
+      el('homeError').textContent = parsed.message;
+      el('inputUrl').focus();
+      return;
+    }
+    el('homeError').textContent = '';
+    state.input = input;
+    state.busy = true;
+    setLoading(true, '쇼츠를 불러오고 있습니다', API.mode() === 'demo'
+      ? '샘플 채널 데이터를 계산하는 중입니다.'
+      : '최근 업로드 → 쇼츠 필터 → 지표 계산 순서로 진행합니다. (5~10초)');
+
+    API.diagnose(input).then(function (channel) {
+      var result = SD.analyzeChannel(channel, { maxShorts: CFG.MAX_SHORTS || 50 });
+      state.channel = channel;
+      state.result = result;
+      state.busy = false;
+      var saved = restoreSession();
+      if (saved && saved.channelId === channel.id) {
+        state.unlocked = true;
+        state.userType = saved.userType || '';
+      }
+      renderResult();
+      if (!result.empty) {
+        S.logEvent({
+          event: '진단', channelId: channel.id, channelTitle: channel.title,
+          channelUrl: 'https://www.youtube.com/channel/' + channel.id,
+          subs: channel.subs, score: result.score.total, grade: result.score.grade,
+          outlier: result.kpis.outlierTop3, weekly: result.kpis.weekly,
+          engagement: result.kpis.engagement, dataSource: channel.source
+        });
+      }
+    }).catch(function (err) {
+      state.busy = false;
+      state.lastError = err;
+      showError(err);
+    });
+  }
+
+  function showError(err) {
+    var e = err || {};
+    el('errTitle').textContent = e.code === 'DEMO_MISS' ? '샘플 모드에서는 3개 채널만 진단합니다'
+      : e.code === 'CHANNEL_NOT_FOUND' || e.code === 'NOT_FOUND' ? '채널을 찾지 못했습니다'
+      : '진단하지 못했습니다';
+    el('errMsg').textContent = e.message || '알 수 없는 오류가 발생했습니다.';
+    el('errHint').textContent = e.hint || '';
+    var box = el('errSamples');
+    box.innerHTML = (e.samples || API.mode() === 'demo')
+      ? root.SD_SAMPLES.all().map(function (ch) {
+          return '<button type="button" class="btn btn-ghost" data-run-sample="' + UI.esc(ch.handle.replace('@', '')) + '">' + UI.esc(ch.title) + '</button>';
+        }).join('')
+      : '';
+    el('btnRetry').style.display = e.retry === false ? 'none' : '';
+    showId('viewError');
+    if (e.samples) UI.toast('샘플 채널 3개 중 하나를 선택하거나 설정에서 API를 연결하세요.', 'error');
+  }
+
+  /* ------------------------------ 결과 렌더 ------------------------------ */
+  function renderResult() {
+    var ch = state.channel, r = state.result;
+    el('chanCard').innerHTML = UI.renderChannelCard(ch);
+
+    if (r.empty) {
+      el('mainCol').innerHTML = '<section class="panel"><div class="panel-head"><h2>진단할 쇼츠가 없습니다</h2></div>' +
+        '<p style="color:#5B6B80;font-size:14.5px">' + UI.esc(r.message) + '</p>' +
+        '<div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap">' +
+        '<a class="btn btn-outline" href="https://www.youtube.com/channel/' + UI.esc(ch.id) + '/shorts" target="_blank" rel="noopener">쇼츠 탭 열기</a>' +
+        '<button type="button" class="btn btn-primary" id="btnBackEmpty">다른 채널 진단</button></div></section>';
+      el('sideCol').innerHTML = '';
+      showId('viewResult');
+      var b = el('btnBackEmpty');
+      if (b) b.addEventListener('click', goHome);
+      return;
+    }
+
+    renderMain();
+    el('sideCol').innerHTML = UI.renderSide(r, ch);
+    bindResultEvents();
+    showId('viewResult');
+    paintMode();
+  }
+
+  function renderMain() {
+    var r = state.result;
+    var html = UI.renderScore(r) + UI.renderKpis(r);
+    if (!state.unlocked) {
+      html += UI.renderLock();
+    } else {
+      html += UI.renderRx(r) + UI.renderCharts(r) + UI.renderTop(r) + UI.renderTable(r) + UI.renderCTA(state.userType || 'creator', r);
+    }
+    el('mainCol').innerHTML = html;
+  }
+
+  function bindResultEvents() {
+    var openGate = el('btnOpenGate');
+    if (openGate) openGate.addEventListener('click', openGatePanel);
+    var sideGate = el('btnSideGate');
+    if (sideGate) sideGate.addEventListener('click', openGatePanel);
+    var gateForm = el('gateForm');
+    if (gateForm) gateForm.addEventListener('submit', onSubmitGate);
+    var pick = el('typeGrid');
+    if (pick) pick.addEventListener('change', function () {
+      var c = pick.querySelector('input[name="userType"]:checked');
+      if (c) { state.userType = c.value; el('typeMsg').textContent = ''; }
+    });
+    var pv = el('linkPrivacy');
+    if (pv) pv.addEventListener('click', function () { openModal(privacyHtml()); });
+
+    /* 표 정렬 */
+    var table = el('shortsTable');
+    if (table) {
+      table.addEventListener('click', function (ev) {
+        var th = ev.target.closest('th[data-sort]');
+        if (!th) return;
+        ev.preventDefault();
+        UI.setSort(th.getAttribute('data-sort'));
+        var parent = el('tablePanel');
+        var tmp = doc.createElement('div');
+        tmp.innerHTML = UI.renderTable(state.result);
+        parent.replaceWith(tmp.firstElementChild);
+        bindResultEvents();
+      });
+    }
+
+    /* CTA */
+    UI.qsa('.cta-go').forEach(function (b) {
+      b.addEventListener('click', function () { onCta(b.getAttribute('data-cta'), b.getAttribute('data-link')); });
+    });
+    var copyBtn = el('btnCopySummary');
+    if (copyBtn) copyBtn.addEventListener('click', copySummary);
+
+    /* 처방전 잠금 해제 상태에서 상단 스크롤 */
+    var rx = el('rxPanel');
+    if (rx && state.focusRx) {
+      state.focusRx = false;
+      rx.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  function openGatePanel() {
+    if (state.unlocked) return;
+    var lock = el('lockPanel');
+    if (lock) lock.classList.add('hidden');
+    var existing = el('gatePanel');
+    if (existing) { existing.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    var holder = doc.createElement('div');
+    holder.innerHTML = UI.renderGate();
+    el('mainCol').appendChild(holder.firstElementChild);
+    bindResultEvents();
+    el('gatePanel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el('gateName').focus({ preventScroll: true });
+    if (state.result) {
+      S.logEvent({
+        event: '게이트열림', channelId: state.channel.id, channelTitle: state.channel.title,
+        score: state.result.score.total, grade: state.result.score.grade, dataSource: state.channel.source
+      });
+    }
+  }
+
+  function fieldError(name, msg) {
+    var f = doc.querySelector('[data-field="' + name + '"]');
+    if (!f) return;
+    f.classList.toggle('invalid', !!msg);
+    var m = f.querySelector('.msg');
+    if (!m) { m = doc.createElement('span'); m.className = 'msg'; f.appendChild(m); }
+    m.textContent = msg || '';
+  }
+
+  function onSubmitGate(ev) {
+    ev.preventDefault();
+    if (state.busy) return;
+    var name = el('gateName').value.trim();
+    var email = el('gateEmail').value.trim();
+    var phone = el('gatePhone').value.trim();
+    var hp = el('gateHp') ? el('gateHp').value.trim() : '';
+    var typeInput = doc.querySelector('#typeGrid input[name="userType"]:checked');
+    var privacy = el('gatePrivacy').checked;
+    var marketing = el('gateMarketing').checked;
+    var req = CFG.LEAD_REQUIRED || {};
+    var errBox = el('gateError');
+    var fails = [];
+
+    fieldError('name', ''); fieldError('email', ''); fieldError('phone', '');
+    if (!name) { fieldError('name', '이름 또는 닉네임을 입력해 주세요.'); fails.push('name'); }
+    if (!email) { fieldError('email', '이메일을 입력해 주세요.'); fails.push('email'); }
+    else if (!S.validEmail(email)) { fieldError('email', '이메일 형식을 확인해 주세요. 예) name@company.com'); fails.push('email'); }
+    if (req.phone && !phone) { fieldError('phone', '연락처를 입력해 주세요.'); fails.push('phone'); }
+    else if (phone && !S.validPhone(phone)) { fieldError('phone', '숫자 9~11자리로 입력해 주세요.'); fails.push('phone'); }
+    if (!typeInput) {
+      el('typeMsg').textContent = '운영 유형을 하나 선택해 주세요.';
+      fails.push('type');
+    } else {
+      el('typeMsg').textContent = '';
+      state.userType = typeInput.value;
+    }
+    if (!privacy) { fails.push('privacy'); }
+    if (req.marketing && !marketing) { fails.push('marketing'); }
+
+    if (fails.length) {
+      var msgs = {
+        name: '이름 또는 닉네임을 입력해 주세요.',
+        email: '이메일을 입력해 주세요.',
+        phone: '연락처를 입력해 주세요.',
+        privacy: '개인정보 수집·이용에 동의해 주세요.',
+        marketing: '자료 수신 동의가 필요합니다. (수신은 언제든 해지할 수 있습니다)',
+        type: '운영 유형을 선택해 주세요.'
+      };
+      errBox.textContent = msgs[fails[0]] || '입력값을 다시 확인해 주세요.';
+      errBox.classList.add('show');
+      var focusMap = { name: 'gateName', email: 'gateEmail', phone: 'gatePhone', privacy: 'gatePrivacy', marketing: 'gateMarketing', type: 'typeGrid' };
+      var target = el(focusMap[fails[0]]);
+      if (target && target.focus) target.focus({ preventScroll: true });
+      return;
+    }
+    errBox.classList.remove('show');
+    if (hp) { /* 허니팟: 봇으로 판단, 조용히 성공 처리 */ }
+
+    var btn = el('gateSubmit');
+    btn.disabled = true;
+    btn.textContent = '저장 중…';
+
+    var typeLabel = '';
+    (CFG.TYPES || []).forEach(function (t) { if (t.key === state.userType) typeLabel = t.label; });
+
+    S.saveLead({
+      name: name, email: email, phone: phone, userType: state.userType, userTypeLabel: typeLabel,
+      consentPrivacy: privacy, consentMarketing: marketing,
+      channelId: state.channel.id, channelTitle: state.channel.title,
+      channelUrl: 'https://www.youtube.com/channel/' + state.channel.id,
+      subs: state.channel.subs, score: state.result.score.total, grade: state.result.score.grade,
+      dataSource: state.channel.source
+    }).then(function (res) {
+      if (!res.ok) {
+        btn.disabled = false; btn.textContent = '분석표 열기';
+        errBox.textContent = res.error || '저장에 실패했습니다.';
+        errBox.classList.add('show');
+        return;
+      }
+      unlock(res);
+    }).catch(function () {
+      btn.disabled = false; btn.textContent = '분석표 열기';
+      errBox.textContent = '저장 중 문제가 생겼습니다. 잠시 후 다시 시도해 주세요.';
+      errBox.classList.add('show');
+    });
+  }
+
+  function unlock(res) {
+    state.unlocked = true;
+    try {
+      root.sessionStorage.setItem('sd_unlock', JSON.stringify({
+        channelId: state.channel.id, userType: state.userType, leadId: res.lead.leadId, ts: Date.now()
+      }));
+    } catch (e) {}
+    var gate = el('gatePanel');
+    if (gate) gate.remove();
+    state.focusRx = true;
+    renderMain();
+    bindResultEvents();
+    UI.toast(res.sent ? '저장 완료 · 전체 분석표가 열렸습니다.' : '저장 완료 · 전체 분석표가 열렸습니다. (브라우저에 백업됨)', 'ok');
+    S.logEvent({
+      event: '해제', channelId: state.channel.id, channelTitle: state.channel.title,
+      score: state.result.score.total, grade: state.result.score.grade,
+      engagement: state.result.kpis.engagement, dataSource: state.channel.source
+    });
+  }
+
+  function onCta(key, link) {
+    S.logEvent({
+      event: 'CTA클릭', channelId: state.channel ? state.channel.id : '',
+      channelTitle: state.channel ? state.channel.title : '',
+      score: state.result ? state.result.score.total : '', grade: state.result ? state.result.score.grade : ''
+    });
+    if (link) {
+      root.open(link, '_blank', 'noopener');
+      UI.toast('새 창에서 열었습니다.');
+    } else {
+      UI.toast('준비 중인 프로그램입니다. 신청 정보는 저장되었고, 오픈 시 이메일로 안내드립니다.');
+    }
+  }
+
+  function copySummary() {
+    var r = state.result, ch = state.channel;
+    var text = '[' + ch.title + ' 쇼츠 진단]\n' +
+      '종합 ' + r.score.total + '점 (' + r.score.grade + '등급)\n' +
+      '· 떡상 배율 ' + r.kpis.outlierTop3.toFixed(1) + '배\n' +
+      '· 주당 업로드 ' + r.kpis.weekly.toFixed(1) + '편\n' +
+      '· 참여율 ' + (r.kpis.engagement * 100).toFixed(1) + '%\n' +
+      '처방 1: ' + (r.prescriptions[0] ? r.prescriptions[0].title : '-');
+    var done = function () { UI.toast('요약을 복사했습니다.', 'ok'); };
+    if (root.navigator && root.navigator.clipboard && root.navigator.clipboard.writeText) {
+      root.navigator.clipboard.writeText(text).then(done, function () { UI.toast('복사하지 못했습니다.', 'error'); });
+    } else {
+      var ta = doc.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.left = '-9999px';
+      doc.body.appendChild(ta); ta.select();
+      try { doc.execCommand('copy'); done(); } catch (e) { UI.toast('복사하지 못했습니다.', 'error'); }
+      doc.body.removeChild(ta);
+    }
+  }
+
+  function goHome() {
+    state.channel = null; state.result = null; state.unlocked = false; state.userType = '';
+    el('inputUrl').value = '';
+    el('homeError').textContent = '';
+    showId('viewHome');
+    if (root.history && root.history.replaceState) {
+      try { root.history.replaceState({}, '', root.location.pathname); } catch (e) {}
+    }
+    el('inputUrl').focus();
+  }
+
+  /* ------------------------------ 시작 ------------------------------ */
+  function restoreSession() {
+    try {
+      var raw = root.sessionStorage.getItem('sd_unlock');
+      if (!raw) return null;
+      var o = JSON.parse(raw);
+      if (o && o.channelId && Date.now() - (o.ts || 0) < 1000 * 60 * 60 * 3) return o;
+    } catch (e) {}
+    return null;
+  }
+
+  function boot() {
+    paintMode();
+    S.captureUtm();
+
+    el('formMain').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      run(el('inputUrl').value);
+    });
+    el('inputUrl').addEventListener('input', function () { el('homeError').textContent = ''; });
+    el('btnSettings').addEventListener('click', settingsModal);
+    el('btnSettingsFoot').addEventListener('click', settingsModal);
+    el('btnOpenSettingsErr').addEventListener('click', settingsModal);
+    el('btnSamples').addEventListener('click', samplesModal);
+    el('btnPrivacy').addEventListener('click', function () { openModal(privacyHtml()); });
+    el('btnBack').addEventListener('click', goHome);
+    el('btnBackTop').addEventListener('click', goHome);
+    el('btnRetry').addEventListener('click', function () { run(state.input); });
+    el('btnPrint').addEventListener('click', function () {
+      UI.toast('인쇄 창이 열립니다. "PDF로 저장"을 선택하세요.');
+      setTimeout(function () { root.print(); }, 400);
+    });
+    doc.addEventListener('click', function (ev) {
+      root.__sdClicks = (root.__sdClicks || 0) + 1;
+      var t = ev.target.closest('[data-close]');
+      if (t) { closeModal(); return; }
+      var s1 = ev.target.closest('[data-sample]');
+      if (s1) {
+        closeModal();
+        var key = s1.getAttribute('data-sample');
+        var ch = root.SD_SAMPLES.findByQuery(key);
+        if (ch) { el('inputUrl').value = ch.handle; run(ch.handle); }
+        return;
+      }
+      var s2 = ev.target.closest('[data-run-sample]');
+      if (s2) {
+        var k2 = s2.getAttribute('data-run-sample');
+        var ch2 = root.SD_SAMPLES.findByQuery(k2);
+        if (ch2) { el('inputUrl').value = ch2.handle; run(ch2.handle); }
+      }
+    });
+    doc.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && !el('modal').classList.contains('hidden')) closeModal();
+    });
+
+    /* 진입 파라미터: ?u=주소, ?c=샘플키, ?admin=1 */
+    var sp = new URLSearchParams(root.location.search);
+    if (sp.get('admin') === '1') {
+      doc.body.classList.add('admin-mode');
+      showId('viewAdmin');
+      if (root.SD_ADMIN) root.SD_ADMIN.boot(el('adminRoot'));
+      return;
+    }
+    var u = sp.get('u') || sp.get('url');
+    var c = sp.get('c');
+    if (c) {
+      var sch = root.SD_SAMPLES.findByQuery(c);
+      if (sch) u = sch.handle;
+    } else if (u) {
+      el('inputUrl').value = u;
+    }
+    if (u) {
+      el('inputUrl').value = u;
+      run(u);
+    } else {
+      showId('viewHome');
+    }
+    state.focusRx = false;
+  }
+
+  root.SD_APP = { run: run, state: state, goHome: goHome, openModal: openModal, closeModal: closeModal, settingsModal: settingsModal, privacyHtml: privacyHtml };
+
+  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})(typeof window !== 'undefined' ? window : globalThis);
