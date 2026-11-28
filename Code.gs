@@ -399,6 +399,15 @@ function mapChannel_(item) {
 }
 
 /* 채널 설명에서 공개 이메일·인스타그램 추출 (v2) */
+function isHandle_(raw) {
+  var h = String(raw || '').toLowerCase().replace(/^@/, '').replace(/[._]+$/, '');
+  if (!h || h.length < 2 || h.length > 30) return '';
+  if (/^(p|reel|reels|explore|accounts|tv|stories|com|www|http|https|instagram|ig|insta)$/.test(h)) return '';
+  if (/^\d+$/.test(h)) return '';
+  if (h.indexOf('.') >= 0 && /\.(com|net|kr|co|io|me|ly|org|app|store|shop|link|xyz|dev|ai|so|to|cc|biz|info|cafe|page)$/.test(h)) return '';
+  return h;
+}
+
 function extractContact_(text) {
   var s = String(text || '');
   var out = { email: '', insta: '', emailAll: [], instaAll: [] };
@@ -410,30 +419,45 @@ function extractContact_(text) {
     if (emails.indexOf(e) < 0) emails.push(e);
     if (emails.length >= 3) break;
   }
-  /* 이메일을 지운 뒤 @핸들만 찾는다 (도메인 오인 방지) */
+  /* 이메일을 지운 뒤 핸들만 찾는다 (도메인 오인 방지) */
   var cleaned = s.replace(eRe, ' ');
-  var iRe = /(?:instagram\.com\/|인스타(?:그램)?\s*[:：]?\s*@?|IG\s*[:：]?\s*@?)([A-Za-z0-9._]{3,30})/gi;
-  while ((m = iRe.exec(cleaned))) {
-    var h = String(m[1] || '').replace(/[._]+$/, '');
-    if (!h || /^(com|www|p|reel|reels|explore|accounts|tv)$/i.test(h)) continue;
-    h = h.toLowerCase();
-    if (instas.indexOf(h) < 0) instas.push(h);
-    if (instas.length >= 3) break;
-  }
+  var push = function (raw) {
+    var h = isHandle_(raw);
+    if (h && instas.indexOf(h) < 0 && instas.length < 3) instas.push(h);
+  };
+  var r1 = /instagram\.com\/([A-Za-z0-9._]{2,30})/gi;
+  while ((m = r1.exec(cleaned))) push(m[1]);
+  var r2 = /(?:인스타(?:그램)?|IG)\s*(?:아이디)?\s*[:：]?\s*@?([A-Za-z0-9._]{2,30})/gi;
+  while ((m = r2.exec(cleaned))) push(m[1]);
   if (!instas.length) {
-    var aRe = /(?:^|[\s(|,·/])(@[A-Za-z0-9._]{3,30})/g;
-    while ((m = aRe.exec(cleaned))) {
-      var h2 = String(m[1] || '').slice(1).replace(/[._]+$/, '').toLowerCase();
-      if (!h2 || /^\d+$/.test(h2)) continue;
-      if (instas.indexOf(h2) < 0) instas.push(h2);
-      if (instas.length >= 3) break;
-    }
+    var r3 = /(?:^|[\s(|,·/])(@[A-Za-z0-9._]{3,30})/g;
+    while ((m = r3.exec(cleaned))) push(m[1]);
   }
   out.emailAll = emails;
   out.instaAll = instas;
   out.email = emails[0] || '';
   out.insta = instas[0] || '';
   return out;
+}
+
+/* 이미 저장된 발굴채널의 잘못된 연락처를 비운다 (편집기에서 실행) */
+function cleanDiscover() {
+  var sh = ensureSheet_(getSS_(), SHEET_DISC, HEAD_DISC, W_DISC);
+  var last = sh.getLastRow();
+  if (last < 2) return 0;
+  var rows = sh.getRange(2, 1, last - 1, HEAD_DISC.length).getValues();
+  var fixed = 0;
+  for (var i = 0; i < rows.length; i++) {
+    var email = String(rows[i][5] || '').trim();
+    var insta = String(rows[i][6] || '').trim();
+    if (email && !isEmail_(email)) { sh.getRange(i + 2, 6).setValue(''); fixed++; }
+    if (insta) {
+      var ok = isHandle_(insta);
+      if (ok !== insta.toLowerCase()) { sh.getRange(i + 2, 7).setValue(ok); fixed++; }
+    }
+  }
+  Logger.log('발굴채널 정리: %s건 수정', fixed);
+  return fixed;
 }
 
 /* 발굴채널 시트 업서트 (연락처가 있는 채널만 저장) */
