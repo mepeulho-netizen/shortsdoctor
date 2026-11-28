@@ -286,6 +286,21 @@
       .then(function (d) { return d.comments; });
   }
 
+  /* ---- v3: 롱폼 → 쇼츠 3컷 ---- */
+  function repurpose(url) {
+    var v = String(url || '').trim();
+    if (!v) {
+      return Promise.reject(new ApiError('BAD_INPUT', '롱폼 영상 주소를 입력해 주세요.',
+        '예) youtube.com/watch?v=… · youtu.be/…', false));
+    }
+    if (!apiBase()) {
+      return Promise.reject(new ApiError('NO_SERVER', '롱폼→쇼츠 3컷은 서버 연결이 필요합니다.',
+        '설정에서 Apps Script 웹앱 주소를 넣어 주세요.'));
+    }
+    return proxyJson('?action=repurpose&v=' + encodeURIComponent(v), 60000)
+      .then(function (d) { return d.repurpose; });
+  }
+
   /* ---- v2: 발굴채널(공개 연락처) 관리자 조회 ---- */
   function discover(key, limit) {
     return proxyJson('?action=discover&key=' + encodeURIComponent(key || '') +
@@ -369,7 +384,7 @@
   root.SD_API = {
     diagnose: diagnose, mode: mode, modeLabel: modeLabel,
     settings: settings, saveSettings: saveSettings, apiBase: apiBase, apiKey: apiKey,
-    search: search, comments: comments, discover: discover,
+    search: search, comments: comments, discover: discover, repurpose: repurpose,
     ApiError: ApiError, fetchJson: fetchJson, SHORT_MAX: SHORT_MAX
   };
 })(typeof window !== 'undefined' ? window : globalThis);

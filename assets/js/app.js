@@ -24,20 +24,23 @@
     busy: false,
     search: null,
     searchBusy: false,
-    searchDone: false
+    searchDone: false,
+    cut: null,
+    cutBusy: false,
+    cutDone: false
   };
 
   function el(id) { return doc.getElementById(id); }
   function show(view) {
     state.view = view;
-    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch'].forEach(function (v) {
+    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut'].forEach(function (v) {
       var node = el(v);
       if (node) node.classList.toggle('hidden', v !== ('view' + view.charAt(0).toUpperCase() + view.slice(1)));
     });
     if (view !== 'result') root.scrollTo({ top: 0, behavior: 'smooth' });
   }
   function showId(viewId) {
-    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch'].forEach(function (v) {
+    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut'].forEach(function (v) {
       var node = el(v);
       if (node) node.classList.toggle('hidden', v !== viewId);
     });
@@ -498,10 +501,14 @@
       b.classList.toggle('active', b.getAttribute('data-tab-btn') === tab);
     });
     doc.body.classList.toggle('tab-search', tab === 'search');
+    doc.body.classList.toggle('tab-cut', tab === 'cut');
     if (tab === 'search') {
       showId('viewSearch');
       var q0 = el('searchQ') ? el('searchQ').value.trim() : '';
       if (!state.searchDone && !state.searchBusy && q0) runSearch();
+    } else if (tab === 'cut') {
+      showId('viewCut');
+      if (state.cutDone) renderCutResult();
     } else if (state.result) {
       showId('viewResult');
     } else {
@@ -627,6 +634,120 @@
     });
   }
 
+  /* ==================================================================
+     v3 · 롱폼 → 쇼츠 3컷
+     ================================================================== */
+  function runCut(raw) {
+    if (state.cutBusy) return;
+    var input = String(raw || '').trim();
+    var errBox = el('cutError');
+    errBox.textContent = '';
+    if (!input) {
+      errBox.textContent = '롱폼 영상 주소를 입력해 주세요. 예) youtube.com/watch?v=…';
+      el('cutUrl').focus();
+      return;
+    }
+    var parsed = SD.parseInput(input);
+    if (!parsed.ok) {
+      errBox.textContent = parsed.message;
+      el('cutUrl').focus();
+      return;
+    }
+    if (parsed.kind !== 'video') {
+      errBox.textContent = '롱폼 영상 주소가 필요합니다. 채널 주소가 아니라 영상 주소(watch?v=·youtu.be·/live/)를 넣어 주세요.';
+      el('cutUrl').focus();
+      return;
+    }
+    state.cutBusy = true;
+    state.cutDone = false;
+    el('cutBody').innerHTML = UI.cutLoading(input);
+    API.repurpose(input).then(function (p) {
+      state.cutBusy = false;
+      state.cutDone = true;
+      state.cut = p;
+      renderCutResult();
+      if (root.history && root.history.replaceState) {
+        try { root.history.replaceState({}, '', '?tab=cut&u=' + encodeURIComponent(input)); } catch (e) {}
+      }
+    }).catch(function (err) {
+      state.cutBusy = false;
+      state.cutDone = false;
+      state.cut = null;
+      el('cutBody').innerHTML = UI.cutErrorHtml(err);
+    });
+  }
+
+  function cutCopyText(p, c) {
+    return '[' + p.video.title + '] CUT ' + c.no + '\n' +
+      '구간: ' + c.timeRange + ' (' + c.durationSec + '초)\n' +
+      '링크: ' + c.youtubeJumpUrl + '\n' +
+      '제목: ' + c.suggestedTitle + '\n' +
+      '첫 3초: ' + c.hookLine + '\n' +
+      '근거: ' + c.reason + '\n' +
+      '내용: ' + c.excerpt;
+  }
+
+  function copyText(text, okMsg) {
+    var done = function () { UI.toast(okMsg || '복사했습니다.', 'ok'); };
+    var fail = function () { UI.toast('복사하지 못했습니다. 길게 눌러 직접 복사해 주세요.', 'error'); };
+    if (root.navigator && root.navigator.clipboard && root.navigator.clipboard.writeText) {
+      root.navigator.clipboard.writeText(text).then(done, fail);
+      return;
+    }
+    var ta = doc.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed'; ta.style.left = '-9999px';
+    doc.body.appendChild(ta);
+    ta.select();
+    try { doc.execCommand('copy'); done(); } catch (e) { fail(); }
+    doc.body.removeChild(ta);
+  }
+
+  function renderCutResult() {
+    var p = state.cut;
+    if (!p) return;
+    el('cutBody').innerHTML = UI.renderRepurpose(p);
+    showId('viewCut');
+  }
+
+  function bindCutEvents() {
+    var form = el('formCut');
+    if (form) {
+      form.addEventListener('submit', function (ev) { ev.preventDefault(); runCut(el('cutUrl').value); });
+    }
+    if (el('cutUrl')) el('cutUrl').addEventListener('input', function () { if (el('cutError')) el('cutError').textContent = ''; });
+    if (el('btnCutSample')) {
+      el('btnCutSample').addEventListener('click', function () {
+        var sch = CFG.CUT_SAMPLE || {};
+        if (!sch.url) return;
+        el('cutUrl').value = sch.url;
+        runCut(sch.url);
+      });
+    }
+    if (el('cutBody')) {
+      el('cutBody').addEventListener('click', function (ev) {
+        var cp = ev.target.closest('[data-copy-cut]');
+        if (cp && state.cut) {
+          var no = Number(cp.getAttribute('data-copy-cut'));
+          var cut = (state.cut.cuts || []).filter(function (c) { return c.no === no; })[0];
+          if (cut) copyText(cutCopyText(state.cut, cut), 'CUT ' + no + ' 대본·타임코드를 복사했습니다.');
+          return;
+        }
+        var cta = ev.target.closest('[data-cut-cta]');
+        if (cta) {
+          S.logEvent({
+            event: 'CTA클릭', channelTitle: '컷편집 대행',
+            channelId: state.cut ? state.cut.video.channelId : '',
+            score: state.cut ? state.cut.cuts.length : '', grade: '', page: '롱폼→쇼츠 3컷'
+          });
+          var link = (CFG.CUT_CTA || {}).link;
+          if (link) { root.open(link, '_blank', 'noopener'); UI.toast('새 창에서 열었습니다.'); }
+          else UI.toast('준비 중인 프로그램입니다. 문의는 설정된 연락처로 남겨 주세요.');
+        }
+      });
+    }
+  }
+
   /* ------------------------------ 시작 ------------------------------ */
   function restoreSession() {
     try {
@@ -639,6 +760,50 @@
   }
 
   function boot() {
+    if (previewLocked()) { showPreviewGate(); return; }
+    start();
+  }
+
+  /* v3 · 비공개 테스트 잠금 — 코드를 맞히기 전에는 서비스 화면·API 호출이 없다 */
+  function previewLocked() {
+    if (!CFG.PREVIEW_LOCK) return false;
+    try {
+      return root.localStorage.getItem('sd_preview_ok') !== String(CFG.PREVIEW_PASS || '');
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function showPreviewGate() {
+    doc.body.classList.add('pg-on');
+    var g = el('previewGate');
+    if (!g) { start(); return; }
+    g.classList.remove('hidden');
+    var form = el('pgForm');
+    if (form) {
+      form.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var code = el('pgCode').value.trim();
+        if (code === String(CFG.PREVIEW_PASS || '')) {
+          try { root.localStorage.setItem('sd_preview_ok', code); } catch (e) {}
+          doc.body.classList.remove('pg-on');
+          g.classList.add('hidden');
+          start();
+        } else {
+          el('pgErr').textContent = '접속 코드가 맞지 않습니다. 다시 확인해 주세요.';
+          el('pgCode').focus();
+          el('pgCode').select();
+        }
+      });
+    }
+    var c = el('pgCode');
+    if (c) c.focus();
+  }
+
+  var started = false;
+  function start() {
+    if (started) return;
+    started = true;
     paintMode();
     S.captureUtm();
 
@@ -672,6 +837,7 @@
       });
     });
     if (el('btnReport')) el('btnReport').addEventListener('click', saveReport);
+    bindCutEvents();
 
     el('btnSettings').addEventListener('click', settingsModal);
     el('btnSettingsFoot').addEventListener('click', settingsModal);
@@ -720,6 +886,12 @@
     var c = sp.get('c');
     var tab = sp.get('tab');
     var sq = sp.get('q');
+    if (tab === 'cut') {
+      setTab('cut');
+      if (u) { el('cutUrl').value = u; runCut(u); }
+      state.focusRx = false;
+      return;
+    }
     if (tab === 'search' || sq) {
       if (sq) {
         el('searchQ').value = sq;

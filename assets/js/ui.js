@@ -610,6 +610,116 @@
       '<p class="cm-note">유튜브 관련도순 상위 댓글입니다. 24시간 캐시되며, 댓글 작성자 정보는 공개된 값만 표시합니다.</p>';
   }
 
+  /* ==================================================================
+     v3 · 롱폼 → 쇼츠 3컷 결과
+     ================================================================== */
+  function cutLoading(url) {
+    var cards = '';
+    for (var i = 0; i < 3; i++) {
+      cards += '<div class="cut-card skel-card"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>';
+    }
+    return '<div class="search-loading"><div class="spinner" role="status" aria-live="polite"></div>' +
+      '<p><b>' + esc(String(url || '').slice(0, 48)) + '</b> 롱폼을 읽고 있습니다…</p>' +
+      '<p class="loading-sub">자막 → 설명란 챕터 → 베스트 댓글 타임스탬프 순서로 확인합니다. (10~25초)</p></div>' +
+      '<div class="cut-grid">' + cards + '</div>';
+  }
+
+  function cutErrorHtml(err) {
+    var e = err || {};
+    return '<div class="search-error">' +
+      '<h3>' + esc(e.message || '3컷을 뽑지 못했습니다.') + '</h3>' +
+      (e.hint ? '<p>' + esc(e.hint) + '</p>' : '') +
+      '<p class="search-error-code">' + esc(e.code || 'ERROR') + '</p></div>';
+  }
+
+  function cutSignalChips(s) {
+    s = s || {};
+    var chips = [];
+    chips.push('<span class="cs-chip ' + (s.transcript ? 'on' : 'off') + '">' + (s.transcript ? '자막 ' + (s.transcriptSentences || 0) + '문장' : '자막 없음') + '</span>');
+    if (s.chapters) chips.push('<span class="cs-chip on">설명란 챕터 ' + s.chapters + '</span>');
+    if (s.commentsTotal) chips.push('<span class="cs-chip on">댓글 ' + n(s.commentsTotal) + '개 중 타임스탬프 ' + (s.commentStamps || 0) + '</span>');
+    if (s.heatmap) chips.push('<span class="cs-chip on">다시 본 구간 ' + s.heatmap + '</span>');
+    return '<div class="cs-chips">' + chips.join('') + '</div>';
+  }
+
+  function cutCard(c, i) {
+    var no = c.no || i + 1;
+    return '' +
+      '<article class="cut-card" id="cut' + no + '">' +
+        '<header class="cut-head">' +
+          '<span class="cut-no">CUT ' + no + '</span>' +
+          '<span class="cut-time">' + esc(c.timeRange) + '</span>' +
+          '<span class="cut-dur">' + esc(String(c.durationSec)) + '초</span>' +
+          '<span class="cut-score" title="신호 종합 적합도">적합도 ' + esc(String(c.score)) + '</span>' +
+        '</header>' +
+        '<h3 class="cut-title">' + esc(c.suggestedTitle) + '</h3>' +
+        '<div class="cut-block hook">' +
+          '<span class="cut-label">첫 3초 후킹 대본</span>' +
+          '<p class="cut-hook">“' + esc(c.hookLine) + '”</p>' +
+          '<span class="cut-src">' + esc(c.hookSource || '') + '</span>' +
+        '</div>' +
+        '<div class="cut-block">' +
+          '<span class="cut-label">이 구간을 고른 이유</span>' +
+          '<p class="cut-reason">' + esc(c.reason) + '</p>' +
+        '</div>' +
+        '<div class="cut-block excerpt">' +
+          '<span class="cut-label">구간 내용</span>' +
+          '<p class="cut-excerpt">' + esc(c.excerpt) + '</p>' +
+        '</div>' +
+        '<div class="cut-actions">' +
+          '<a class="btn btn-primary" href="' + esc(c.youtubeJumpUrl) + '" target="_blank" rel="noopener">구간 바로 재생</a>' +
+          '<button type="button" class="btn btn-outline" data-copy-cut="' + no + '">대본·타임코드 복사</button>' +
+        '</div>' +
+      '</article>';
+  }
+
+  function renderRepurpose(p) {
+    if (!p || !p.video || !(p.cuts || []).length) {
+      return '<div class="search-error"><h3>구간을 찾지 못했습니다</h3>' +
+        '<p>영상 길이나 공개 데이터를 확인한 뒤 다시 시도해 주세요.</p></div>';
+    }
+    var v = p.video;
+    var meta = [
+      esc(v.channelTitle || ''),
+      esc(v.durationLabel || ''),
+      '조회수 ' + n(v.views),
+      v.publishedAt ? esc(kdate(v.publishedAt)) : ''
+    ].filter(Boolean);
+    var notices = (p.notices || []).length
+      ? '<ul class="cut-notices">' + p.notices.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'
+      : '';
+    var cta = (CFG.CUT_CTA || {});
+
+    return '' +
+      '<section class="cut-summary" id="cutResult">' +
+        '<div class="cut-video">' +
+          thumbImg(v.thumb, v.title, v.id, 'cut-thumb') +
+          '<div class="cut-vinfo">' +
+            '<span class="expect-badge">원본 롱폼</span>' +
+            '<h2>' + esc(v.title) + '</h2>' +
+            '<p class="cut-vmeta">' + meta.join(' · ') + '</p>' +
+            cutSignalChips(p.signals) +
+          '</div>' +
+          '<a class="btn btn-outline cut-open" href="' + esc(v.url) + '" target="_blank" rel="noopener">원본 열기</a>' +
+        '</div>' +
+        notices +
+      '</section>' +
+      '<div class="cut-bar">' +
+        '<h2>터질 구간 <b>' + p.cuts.length + '컷</b></h2>' +
+        '<span>겹치지 않는 구간 · 길이 ' + p.cuts.map(function (c) { return c.durationSec + '초'; }).join(' / ') + '</span>' +
+      '</div>' +
+      '<div class="cut-grid">' + p.cuts.map(cutCard).join('') + '</div>' +
+      '<section class="cut-upsell">' +
+        '<div class="cut-upsell-txt">' +
+          '<span class="chip-brand">대행 안내</span>' +
+          '<h3>' + esc(cta.title || '직접 자르기 번거로우신가요?') + '</h3>' +
+          '<p>' + esc(cta.desc || '') + '</p>' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary cut-cta" data-cut-cta="1">' + esc(cta.label || '대행 안내 받기') + '</button>' +
+      '</section>' +
+      '<p class="table-note">구간은 자막 타임코드·설명란 챕터·베스트 댓글 타임스탬프·다시 본 구간을 점수화해 고릅니다. 자막이 막힌 영상은 챕터·댓글·길이 균등 분할로 계산합니다.</p>';
+  }
+
   var toastTimer = null;
   function toast(msg, kind) {
     var t = el('toast');
@@ -639,6 +749,7 @@
     renderCTA: renderCTA, renderSide: renderSide,
     renderGolden: renderGolden, renderExpect: renderExpect,
     renderSearchList: renderSearchList, renderComments: renderComments,
+    renderRepurpose: renderRepurpose, cutLoading: cutLoading, cutErrorHtml: cutErrorHtml,
     setSort: function (k) {
       if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = k === 'publishedAt' ? -1 : -1; }
     },
