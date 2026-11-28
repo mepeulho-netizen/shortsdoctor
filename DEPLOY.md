@@ -13,7 +13,7 @@ v3.5에서 컷편집·자막 대행 신청 퍼널(`action=agency` + `대행문�
 | API(Apps Script 웹앱 /exec) | https://script.google.com/macros/s/AKfycbwPTe3CD07_lG4CKLQS_REJSXJMb5Ff2MqztBBSAqmGfBPIotcx0uY2kAA9y3E-sbkaaw/exec |
 | DB 스프레드시트 | https://docs.google.com/spreadsheets/d/1r0ot813gke83Vwum9GUW0_QpNf83Psj5MJcPSKeeTIw/edit (이름: 쇼츠닥터_DB) |
 | Apps Script 프로젝트 | `쇼츠닥터 백엔드 (ShortsDoctor API)` — id `1lOD-SGDPsVN8ann7biSq2powHgOtBaF-Cy8D_vu94yxk5vGAjUmUy0uV` (쇼츠닥터_DB에 바인딩) |
-| 현재 배포 버전 | 버전 8 (2026-11-28 15:2x), 설명 `쇼츠닥터 API v3.5 (컷편집·자막 대행 접수)` |
+| 현재 배포 버전 | 버전 8 (2026-11-28 15:33), 설명 `쇼츠닥터 API v3.5 (컷편집·자막 대행 접수)` |
 
 ## 2. Google Cloud (YouTube Data API)
 
@@ -193,5 +193,11 @@ PREVIEW_PASS: '<4자리>',  // 접속 코드 (값은 저장소에 그대로 있�
 | 백엔드 `tests/test_agency_backend.py` (quickjs + 메모리 시트) | **61항목 전부 통과** — setup 탭 생성/헤더, GET·POST 접수, 검증 실패 4종, 중복 방지, 카톡ID, 관리자 목록·통계·admin 통합, 값 절단 |
 | 기존 `tests/test_v3_backend.py` 회귀 | 55항목 전부 통과 |
 | 라이브 `/exec?action=ping` | version 3.5.0, features에 agency·agencies·admin 포함 |
-| 라이브 접수 → `대행문의` 시트 저장 → 관리자 탭·CSV | 확인 (검증용 행은 삭제) |
-| 모바일 390×844 · PC 콘솔 에러 | 0건 |
+| 라이브 접수 → `대행문의` 시트 저장 → 관리자 탭·CSV | 확인 — 접수번호 `AG-261128-153516-695` 로 시험 접수 후 시트·관리자 탭·CSV(`쇼츠닥터_대행문의_20261128.csv`) 확인, **검증 행은 대행문의·진단로그 모두 삭제 완료** |
+| 모바일 390×844 | 이 작업 환경에는 브라우저 런타임 라이브러리가 없어 Playwright 로컬/모바일 실행이 불가했습니다. 대신 실서버에서 PC 흐름(잠금 해제→3컷→모달 자동입력→접수→관리자)을 끝까지 검증했고, 모바일은 CSS(`@media max-width:620px`, 모달 카드 `max-width:430px`) 기준으로만 확인했습니다. 아이폰에서 한 번 열어 봐 주세요. |
+
+### 11-6. 배포본과 저장소 Code.gs 의 차이 (알아 둘 것)
+이번에는 Apps Script 편집기에서 **구간 교체(찾기·바꾸기)** 방식으로 반영했습니다. 그래서 배포본(버전 8)은 저장소 `Code.gs` 와 다음 두 곳만 다릅니다.
+1. 파일 맨 위 주석의 버전 표기가 아직 `v3.0.0` (동작과 무관)
+2. `getStats_()` 에 `agencies`·`todayAgencies` 집계가 없음 → `action=stats` 응답에 그 두 필드가 빠집니다. `action=admin` 의 `agencyCount` 는 `agencies` 목록 길이로 계산하므로 관리자 화면·CSV 에는 영향이 없습니다.
+저장소의 `Code.gs` 를 편집기에 새로 통째로 붙여넣고 다시 배포하면 두 차이 모두 사라집니다.
