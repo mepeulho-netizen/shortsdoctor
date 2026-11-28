@@ -14,7 +14,7 @@ window.SD_CONFIG = {
      Code.gs 를 배포한 뒤 나오는 /exec 주소를 그대로 붙여넣으세요.
      비워 두면: 브라우저에 입력한 API 키 → 없으면 데모 모드.
      ------------------------------------------------------------------ */
-  API_BASE: '',
+  API_BASE: 'https://script.google.com/macros/s/AKfycbwPTe3CD07_lG4CKLQS_REJSXJMb5Ff2MqztBBSAqmGfBPIotcx0uY2kAA9y3E-sbkaaw/exec',
 
   /* ------------------------------------------------------------------
      2) YouTube Data API v3 키 (선택)
@@ -85,7 +85,7 @@ window.SD_CONFIG = {
 
   PRIVACY_VERSION: '2026-11-28',
   /* 데모 모드 강제 여부: ?demo=1 로 언제든 강제 가능 */
-  DEMO: true,
+  DEMO: false,
   /* 진단에 사용할 최근 쇼츠 개수 상한 (API 할당량 보호) */
   MAX_SHORTS: 50
 };
