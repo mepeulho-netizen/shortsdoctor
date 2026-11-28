@@ -7,7 +7,7 @@
 window.SD_CONFIG = {
   SERVICE_NAME: '쇼츠닥터',
   SERVICE_EN: 'ShortsDoctor',
-  VERSION: '3.5.0',
+  VERSION: '4.0.0',
 
   /* ------------------------------------------------------------------
      1) Google Apps Script 웹앱 URL
@@ -119,6 +119,23 @@ window.SD_CONFIG = {
       { key: 'monthly', name: '채널 정기 운영 문의',  desc: '새 롱폼이 올라올 때마다 3컷씩 계속 뽑아 드리는 정기 운영 (무료 상담)', price: '', badge: '무료' }
     ],
     captionStyles: ['깔끔 정보형', '강조 릴스형', '예능 풀자막']
+  },
+
+  /* ------------------------------------------------------------------
+     8) 쇼츠 자동 편집기 (v4)
+     브라우저 안에서 9:16 mp4 를 만듭니다. 파일은 서버로 전송되지 않습니다.
+     · 엔진: @ffmpeg/core 0.12 단일스레드 (SharedArrayBuffer 미사용 → GitHub Pages 호환)
+     · 한글 자막: Canvas(Pretendard) → 투명 PNG → FFmpeg overlay
+     ------------------------------------------------------------------ */
+  EDIT: {
+    defaultPreset: '',        // '' 이면 PC 1080p · 모바일 720p 자동 선택
+    defaultSeconds: 30,       // 영상을 올렸을 때 기본 컷 길이(초)
+    maxSeconds: 90,           // 한 번에 만들 수 있는 최대 길이(초)
+    crf: 23,                  // 화질 (낮을수록 고화질·느림)
+    preset: 'veryfast',       // x264 프리셋
+    defaultAccent: '#FF2E5B', // 강조 색 기본값
+    sampleTitle: '',          // 입력 예시를 미리 채우고 싶을 때
+    sampleCaption: ''
   },
 
   /* 데모 모드 강제 여부: ?demo=1 로 언제든 강제 가능 */

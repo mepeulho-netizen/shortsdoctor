@@ -10,9 +10,10 @@
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#0F1E36">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23FF2E5B'/%3E%3Cpath d='M13 10.5l9 5.5-9 5.5z' fill='white'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/css/style.css?v=3.5.2">
-<link rel="stylesheet" href="assets/css/v2.css?v=3.5.2">
-<link rel="stylesheet" href="assets/css/v3.css?v=3.5.2">
+<link rel="stylesheet" href="assets/css/style.css?v=4.0.0">
+<link rel="stylesheet" href="assets/css/v2.css?v=4.0.0">
+<link rel="stylesheet" href="assets/css/v3.css?v=4.0.0">
+<link rel="stylesheet" href="assets/css/v4.css?v=4.0.0">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -26,6 +27,7 @@
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L5 13h6l-1 9 8-11h-6z" fill="currentColor"/></symbol>
+    <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6.5" cy="18" r="2.4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.5" cy="18" r="2.4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.3 16.2L18 3.6M15.7 16.2L6 3.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="i-fire" viewBox="0 0 24 24"><path d="M13.5 2.5c.6 3.2-1.4 4.6-2.6 6.1-1.1 1.4-1.1 2.9.2 3.7 1 .6 2.2.2 2.6-1 .4 1.3.3 2.6-.4 3.6-1 1.4-3 1.6-4.4.4-1.6-1.4-1.7-3.7-.3-5.4C10.4 7.4 13 5.6 13.5 2.5z" fill="currentColor"/><path d="M12 21c-4.1 0-7-2.6-7-6.2 0-2 .9-3.7 2.3-5.2-.2 2.6 1.1 4.4 3 4.9 1.6.4 3.1-.4 3.6-1.9.9 1.1 1.4 2.4 1.4 3.9 0 2.7-1.5 4.5-3.3 4.5z" fill="currentColor"/></symbol>
   </defs>
 </svg>
@@ -55,6 +57,10 @@
       </button>
       <button type="button" class="tab-btn" data-tab-btn="cut">
         <svg width="15" height="15" aria-hidden="true"><use href="#i-cut"/></svg>롱폼→쇼츠 3컷
+        <span class="tab-new">NEW</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab-btn="edit">
+        <svg width="15" height="15" aria-hidden="true"><use href="#i-scissors"/></svg>✂️ 쇼츠 자동 편집
         <span class="tab-new">NEW</span>
       </button>
     </div>
@@ -194,6 +200,154 @@
     </div>
   </section>
 
+  <!-- ============================ 2-3. 쇼츠 자동 편집 (v4) ============================ -->
+  <section id="viewEdit" class="view hidden">
+    <div class="wrap">
+      <div class="edit-hero">
+        <span class="eyebrow"><svg width="13" height="13" aria-hidden="true"><use href="#i-scissors"/></svg> 서버 업로드 없이 · 브라우저에서 바로 mp4</span>
+        <h1>롱폼 한 편에서 <strong>9:16 쇼츠</strong>까지,<br>여기서 바로 뽑으세요</h1>
+        <p class="lead">영상 파일을 올리고 구간·제목·자막만 넣으면 <b>위아래 불러 배경 9:16 MP4</b>가 브라우저 안에서 만들어집니다. 파일은 서버로 전송되지 않으므로 용량 부담도 서버비도 없습니다.</p>
+      </div>
+
+      <div class="ed-layout">
+        <!-- 좌: 미리보기 + 파일 -->
+        <div class="ed-stage">
+          <div class="ed-card" style="padding:16px 16px 12px">
+            <div class="ed-phone" id="edStage">
+              <canvas id="edCanvas" width="540" height="960"></canvas>
+              <div class="ed-empty" id="edStageEmpty">
+                <b>9:16 미리보기</b>
+                <span>영상을 올리고 제목·자막을 입력하면<br>여기에 바로 반영됩니다.</span>
+              </div>
+              <div class="ed-loading">
+                <div class="spinner" role="status" aria-live="polite"></div>
+                <p id="edStageMsg">9:16으로 만드는 중입니다…</p>
+              </div>
+            </div>
+            <div class="ed-bar">
+              <button type="button" class="ed-play" id="edPlay" aria-label="구간 재생">▶</button>
+              <label class="sr-only" for="edScrub">재생 위치</label>
+              <input type="range" id="edScrub" min="0" max="100" value="0" step="0.05">
+              <span id="edTotal">00:00</span>
+            </div>
+          </div>
+
+          <div class="ed-card">
+            <h3><span class="ed-step">1</span>영상 파일</h3>
+            <p class="ed-hint">MP4 · MOV · WebM 을 지원합니다. 파일은 이 브라우저 메모리 안에서만 쓰입니다.</p>
+            <div class="ed-drop" id="edDrop" role="button" tabindex="0">
+              <div class="ed-drop-ico">↑</div>
+              <b>영상 드래그 &amp; 드롭</b>
+              <span>또는 클릭해서 파일 선택</span>
+            </div>
+            <input type="file" id="edFileInput" accept="video/mp4,video/quicktime,video/webm,video/*" style="display:none">
+            <div class="ed-file" id="edFile" style="display:none">
+              <div style="min-width:0">
+                <b id="edFileName">-</b>
+                <div class="ed-file-meta" id="edFileMeta"></div>
+              </div>
+              <button type="button" id="edFileClear">빼기</button>
+            </div>
+            <p class="ed-meta" id="edCutLen">영상을 올리면 컷 길이가 계산됩니다.</p>
+            <div class="ed-prefill" id="edPrefill"></div>
+          </div>
+        </div>
+
+        <!-- 우: 설정 -->
+        <div class="ed-controls">
+          <div class="ed-card">
+            <h3><span class="ed-step">2</span>구간 자르기</h3>
+            <p class="ed-hint">MM:SS 또는 초 단위로 넣으세요. 쇼츠는 15~60초가 가장 잘 맞춥니다.</p>
+            <div class="ed-row">
+              <div class="ed-field" style="flex:1 1 160px">
+                <label for="edStart">시작</label>
+                <div class="ed-inline">
+                  <input type="text" id="edStart" inputmode="numeric" placeholder="00:00" value="00:00">
+                  <button type="button" class="ed-mini" id="edUseStart">현재 위치</button>
+                </div>
+              </div>
+              <div class="ed-field" style="flex:1 1 160px">
+                <label for="edEnd">끝</label>
+                <div class="ed-inline">
+                  <input type="text" id="edEnd" inputmode="numeric" placeholder="00:30" value="00:30">
+                  <button type="button" class="ed-mini" id="edUseEnd">현재 위치</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ed-card">
+            <h3><span class="ed-step">3</span>화면 만들기</h3>
+            <p class="ed-hint">가로 영상은 블러 배경이 자연스럽고, 세로 영상은 꽉 채우기가 좋습니다.</p>
+            <div class="ed-seg" id="edMode">
+              <button type="button" data-mode="blur" class="on"><b>블러 배경 9:16</b><span>원본을 가운데 두고 위아래를 블러로</span></button>
+              <button type="button" data-mode="crop"><b>세로 꽉 채우기</b><span>중앙을 확대해 9:16 크롭</span></button>
+            </div>
+          </div>
+
+          <div class="ed-card">
+            <h3><span class="ed-step">4</span>문구 넣기</h3>
+            <p class="ed-hint">한글은 Pretendard 폰트로 그려서 깨짐 없이 합성됩니다. 비우면 넣지 않습니다.</p>
+            <div class="ed-field">
+              <label for="edTitle">상단 후킹 제목</label>
+              <input type="text" id="edTitle" maxlength="70" placeholder="예) 이거 하나만 바꿔도 3배 빨라집니다">
+            </div>
+            <div class="ed-field">
+              <label for="edCaption">하단 핵심 자막</label>
+              <input type="text" id="edCaption" maxlength="40" placeholder="예) 지금 바로 확인하세요">
+            </div>
+            <div class="ed-field">
+              <label>강조 색상</label>
+              <div class="ed-colors" id="edColors">
+                <button type="button" data-color="#FF2E5B" class="on" style="background:#FF2E5B" aria-label="브랜드 레드"></button>
+                <button type="button" data-color="#FFD400" style="background:#FFD400" aria-label="옐로"></button>
+                <button type="button" data-color="#22D3EE" style="background:#22D3EE" aria-label="시안"></button>
+                <button type="button" data-color="#22C55E" style="background:#22C55E" aria-label="그린"></button>
+                <button type="button" data-color="#FFFFFF" style="background:#FFFFFF" aria-label="화이트"></button>
+                <button type="button" data-color="#111827" style="background:#111827" aria-label="블랙"></button>
+                <input type="color" id="edColor" value="#FF2E5B" aria-label="색상 직접 선택">
+              </div>
+            </div>
+          </div>
+
+          <div class="ed-card">
+            <h3><span class="ed-step">5</span>출력 · 렌더</h3>
+            <p class="ed-hint">1080×1920은 유튜브 쇼츠·릴스 권장 화질, 720×1280은 두 배 빠른 고속 옵션입니다.</p>
+            <div class="ed-seg" id="edPreset">
+              <button type="button" data-preset="hd" class="on"><b>1080×1920</b><span>권장 화질 · 조금 느림</span></button>
+              <button type="button" data-preset="sd"><b>720×1280</b><span>고속 · 빠른 확인용</span></button>
+            </div>
+            <p style="height:14px"></p>
+            <button type="button" class="ed-gen" id="edGen" disabled>쇼츠 MP4 생성</button>
+            <div class="ed-progress" id="edProgress">
+              <div class="ed-progress-track"><div class="ed-progress-fill" id="edProgressFill"></div></div>
+              <div class="ed-progress-txt"><span id="edProgressMsg">준비 중…</span><b id="edProgressPct">0%</b></div>
+              <p class="ed-progress-note" id="edProgressNote"></p>
+            </div>
+            <div class="ed-error" id="edError" role="alert"></div>
+            <div class="ed-result" id="edResult">
+              <div class="ed-result-head">
+                <h4>완성된 쇼츠 MP4</h4>
+                <span id="edResultMeta"></span>
+              </div>
+              <video id="edResultVideo" controls playsinline loop></video>
+              <div class="ed-actions">
+                <a class="btn btn-primary" id="edDownload" href="#" download>영상 저장 (MP4)</a>
+                <button type="button" class="btn btn-outline" id="edResultAgain">설정 바꿔 다시 생성</button>
+              </div>
+            </div>
+            <ul class="ed-notes">
+              <li>파일은 서버에 올라가지 않고 브라우저 안에서만 처리됩니다.</li>
+              <li>처음 한 번은 변환 엔진(약 32MB)을 내려받아 10~40초 걸립니다.</li>
+              <li>인코딩 중에는 탭을 닫지 마세요. 30초 영상 기준 1080p 약 1~3분입니다.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+    <video id="edVideo" playsinline muted preload="metadata" style="display:none"></video>
+  </section>
+
   <!-- ============================ 2-2. 로딩 ============================ -->
   <section id="viewLoading" class="view hidden">
     <div class="wrap">
@@ -313,14 +467,16 @@
   <div style="padding:40px;text-align:center;font-family:sans-serif">쇼츠닥터는 자바스크립트가 필요합니다. 브라우저 설정에서 자바스크립트를 켜 주세요.</div>
 </noscript>
 
-<script src="config.js?v=3.5.2"></script>
-<script src="assets/js/samples.js?v=3.5.2"></script>
-<script src="assets/js/core.js?v=3.5.2"></script>
-<script src="assets/js/api.js?v=3.5.2"></script>
-<script src="assets/js/store.js?v=3.5.2"></script>
-<script src="assets/js/ui.js?v=3.5.2"></script>
-<script src="assets/js/admin.js?v=3.5.2"></script>
-<script src="assets/js/report.js?v=3.5.2"></script>
-<script src="assets/js/app.js?v=3.5.2"></script>
+<script src="config.js?v=4.0.0"></script>
+<script src="assets/js/samples.js?v=4.0.0"></script>
+<script src="assets/js/core.js?v=4.0.0"></script>
+<script src="assets/js/api.js?v=4.0.0"></script>
+<script src="assets/js/store.js?v=4.0.0"></script>
+<script src="assets/js/ui.js?v=4.0.0"></script>
+<script src="assets/js/admin.js?v=4.0.0"></script>
+<script src="assets/js/report.js?v=4.0.0"></script>
+<script src="assets/js/ffmpeg-client.js?v=4.0.0"></script>
+<script src="assets/js/editor.js?v=4.0.0"></script>
+<script src="assets/js/app.js?v=4.0.0"></script>
 </body>
 </html>
