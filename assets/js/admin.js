@@ -11,7 +11,7 @@
   var UI = root.SD_UI;
 
   var ADMIN_SESSION = 'sd_admin_ok';
-  var st = { tab: 'leads', q: '', serverKey: '', serverLeads: null, serverLogs: null, serverDisc: null, error: '' };
+  var st = { tab: 'leads', q: '', serverKey: '', serverLeads: null, serverLogs: null, serverDisc: null, serverAgencies: null, error: '' };
 
   function isOk() {
     try { return root.sessionStorage.getItem(ADMIN_SESSION) === '1'; } catch (e) { return false; }
@@ -52,9 +52,9 @@
   }
 
   /* ------------------------------ 통계 ------------------------------ */
-  function computeStats(leads, logs) {
+  function computeStats(leads, logs, agencies) {
     var views = logs.filter(function (l) { return l.event === '진단'; });
-    var gate = logs.filter(function (l) { return l.event === '게이트열림'; });
+    var gate = logs.filter(function (l) { return l.event === '게이트열람'; });
     var unlock = logs.filter(function (l) { return l.event === '해제'; });
     var cta = logs.filter(function (l) { return l.event === 'CTA클릭'; });
     return {
@@ -63,6 +63,7 @@
       gates: gate.length,
       unlocks: unlock.length,
       cta: cta.length,
+      agencies: (agencies || []).length,
       gateRate: views.length ? Math.round(unlock.length / views.length * 100) : 0,
       leadRate: views.length ? Math.round(leads.length / views.length * 100) : 0
     };
@@ -74,6 +75,7 @@
       '<div class="stat"><span>진단 실행</span><b>' + s.views + '</b></div>' +
       '<div class="stat"><span>게이트 → 해제율</span><b>' + s.gateRate + '%</b></div>' +
       '<div class="stat"><span>진단 → 리드 전환율</span><b>' + s.leadRate + '%</b></div>' +
+      '<div class="stat"><span>대행문의</span><b>' + s.agencies + '</b></div>' +
     '</div>';
   }
 
@@ -105,6 +107,22 @@
         lastSeen: d.lastSeen, channelTitle: d.channelTitle, handle: d.handle, subs: d.subs,
         publicEmail: d.publicEmail, instagram: d.instagram, sources: d.sources, channelUrl: d.channelUrl
       };
+    });
+  }
+
+  /* v3.5 · 대행문의 */
+  var AG_COLS = [
+    { key: 'ts', label: '접수일시' }, { key: 'agencyId', label: '문의ID' }, { key: 'name', label: '이름' },
+    { key: 'contact', label: '연락처' }, { key: 'package', label: '패키지' }, { key: 'captionStyle', label: '자막스타일' },
+    { key: 'videoTitle', label: '영상제목' }, { key: 'videoUrl', label: '롱폼URL' },
+    { key: 'cutSummary', label: '3컷요약' }, { key: 'memo', label: '요청사항' }, { key: 'status', label: '상태' }
+  ];
+
+  function flatAgency(list) {
+    return list.map(function (a) {
+      var o = {};
+      AG_COLS.forEach(function (c) { o[c.key] = a[c.key]; });
+      return o;
     });
   }
 
@@ -156,10 +174,11 @@
     var sLeads = (st.serverLeads || []).map(function (l) { l._src = '서버'; return l; });
     var sLogs = (st.serverLogs || []).map(function (l) { l._src = '서버'; return l; });
     var disc = flatDisc(st.serverDisc || []);
+    var agencies = flatAgency(st.serverAgencies || []);
 
     var leads = sLeads.concat(lLeads);
     var logs = sLogs.concat(lLogs);
-    var stats = computeStats(leads, logs);
+    var stats = computeStats(leads, logs, agencies);
     stats.discover = disc.length;
 
     var q = st.q.toLowerCase();
@@ -175,6 +194,10 @@
       if (!q) return true;
       return JSON.stringify(r).toLowerCase().indexOf(q) >= 0;
     });
+    var fAgency = agencies.filter(function (r) {
+      if (!q) return true;
+      return JSON.stringify(r).toLowerCase().indexOf(q) >= 0;
+    });
 
     host.innerHTML = '' +
       statCards(stats) +
@@ -183,6 +206,7 @@
           '<button type="button" class="admin-tab ' + (st.tab === 'leads' ? 'active' : '') + '" data-tab="leads">리드DB (' + leads.length + ')</button>' +
           '<button type="button" class="admin-tab ' + (st.tab === 'logs' ? 'active' : '') + '" data-tab="logs">진단로그 (' + logs.length + ')</button>' +
           '<button type="button" class="admin-tab ' + (st.tab === 'discover' ? 'active' : '') + '" data-tab="discover">발굴채널 (' + disc.length + ')</button>' +
+          '<button type="button" class="admin-tab ' + (st.tab === 'agency' ? 'active' : '') + '" data-tab="agency">대행문의 (' + agencies.length + ')</button>' +
         '</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
           '<input type="search" id="adminSearch" placeholder="이메일·채널·UTM 검색" value="' + esc(st.q) + '">' +
@@ -195,6 +219,9 @@
           ? (sLeads.length ? '<p style="font-size:12.5px;color:#6B7B90;margin-bottom:10px">서버 ' + sLeads.length + '건 + 브라우저 ' + lLeads.length + '건</p>' : '') + tableHtml(fLeads, LEAD_COLS)
           : st.tab === 'logs'
           ? (sLogs.length ? '<p style="font-size:12.5px;color:#6B7B90;margin-bottom:10px">서버 ' + sLogs.length + '건 + 브라우저 ' + lLogs.length + '건</p>' : '') + tableHtml(fLogs, LOG_COLS)
+          : st.tab === 'agency'
+          ? (fAgency.length ? '<p style="font-size:12.5px;color:#6B7B90;margin-bottom:10px">컷편집·자막 대행 신청 ' + fAgency.length + '건</p>' + tableHtml(fAgency, AG_COLS)
+            : '<div class="admin-empty">아직 대행문의가 없습니다. 사이트 ‘롱폼→쇼츠 3컷’ 결과 하단의 신청 버튼으로 접수됩니다.<br>서버 관리자 키를 넣고 새로고침해 보세요.</div>')
           : (fDisc.length ? '<p style="font-size:12.5px;color:#6B7B90;margin-bottom:10px">공개 이메일·인스타가 확인된 채널입니다. 서버 키를 넣고 새로고침하면 최신 목록을 불러옵니다.</p>' + tableHtml(fDisc, DISC_COLS)
             : '<div class="admin-empty">아직 발굴된 채널이 없습니다. 채널 진단·키워드 검색을 하면 설명란에 공개된 이메일·인스타그램이 자동으로 저장됩니다.<br>서버 관리자 키를 넣고 새로고침해 보세요.</div>')) +
       '</div>' +
@@ -219,6 +246,8 @@
         S.download('쇼츠닥터_리드DB_' + dateStr() + '.csv', S.toCSV(fLeads, LEAD_COLS));
       } else if (st.tab === 'logs') {
         S.download('쇼츠닥터_진단로그_' + dateStr() + '.csv', S.toCSV(fLogs, LOG_COLS));
+      } else if (st.tab === 'agency') {
+        S.download('쇼츠닥터_대행문의_' + dateStr() + '.csv', S.toCSV(fAgency, AG_COLS));
       } else {
         S.download('쇼츠닥터_발굴채널_' + dateStr() + '.csv', S.toCSV(fDisc, DISC_COLS));
       }
@@ -268,14 +297,16 @@
     st.error = '불러오는 중…';
     render(host);
     Promise.all([S.fetchServer(st.serverKey, 'leads'), S.fetchServer(st.serverKey, 'logs'),
-      root.SD_API.discover(st.serverKey, 300).catch(function () { return []; })])
+      root.SD_API.discover(st.serverKey, 300).catch(function () { return []; }),
+      root.SD_API.agencies(st.serverKey, 300).catch(function () { return []; })])
       .then(function (res) {
         st.serverLeads = (res[0] && res[0].leads) || [];
         st.serverLogs = (res[1] && res[1].logs) || [];
         st.serverDisc = res[2] || [];
+        st.serverAgencies = res[3] || [];
         st.error = '';
         render(host);
-        UI.toast('서버 데이터 ' + st.serverLeads.length + '건 / 로그 ' + st.serverLogs.length + '건 / 발굴채널 ' + st.serverDisc.length + '건을 불러왔습니다.', 'ok');
+        UI.toast('서버 데이터 ' + st.serverLeads.length + '건 / 로그 ' + st.serverLogs.length + '건 / 발굴채널 ' + st.serverDisc.length + '건 / 대행문의 ' + st.serverAgencies.length + '건을 불러왔습니다.', 'ok');
       })
       .catch(function (e) {
         st.error = (e && e.message) || '서버 조회 실패';

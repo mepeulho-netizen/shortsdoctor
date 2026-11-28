@@ -710,6 +710,179 @@
     showId('viewCut');
   }
 
+  /* ==================================================================
+     v3.5 · 컷편집·자막 대행 신청 모달
+     - 방금 분석한 롱폼 URL·제목·3컷 타임코드를 자동으로 채운다
+     - 가격은 config.js packages[].price 로만 제어 (지금은 전부 무료)
+     ================================================================== */
+  function ctaCfg() { return CFG.CUT_CTA || {}; }
+
+  function cutSummaryText(p) {
+    if (!p || !(p.cuts || []).length) return '';
+    return p.cuts.map(function (c) {
+      return 'CUT ' + c.no + ' · ' + c.timeRange + ' (' + c.durationSec + '초) · ' + c.suggestedTitle;
+    }).join('\n');
+  }
+
+  function validContact(v) {
+    var s = String(v || '').trim();
+    if (s.length < 3 || s.length > 60) return false;
+    if (/^[0-9+\-\s()]+$/.test(s)) {
+      var d = s.replace(/[^0-9]/g, '');
+      return d.length >= 9 && d.length <= 11;
+    }
+    return /^[a-z0-9._\-]{3,40}$/i.test(s) || S.validEmail(s);
+  }
+
+  function agencyModalHtml(pre) {
+    var c = ctaCfg();
+    var pkgs = c.packages || [];
+    var styles = c.captionStyles || ['깔끔 정보형', '강조 릴스형', '예능 풀자막'];
+    var pkgHtml = pkgs.map(function (p, i) {
+      var price = p.price ? p.price : (p.badge || '무료');
+      return '<button type="button" class="ag-pkg' + (i === 0 ? ' on' : '') + '" data-pkg="' + UI.esc(p.key) + '" aria-pressed="' + (i === 0) + '">' +
+        '<span class="ag-pkg-top"><b>' + UI.esc(p.name) + '</b><i class="ag-price">' + UI.esc(price) + '</i></span>' +
+        '<span class="ag-pkg-desc">' + UI.esc(p.desc || '') + '</span>' +
+      '</button>';
+    }).join('');
+    var styleHtml = styles.map(function (s, i) {
+      return '<button type="button" class="ag-style' + (i === 0 ? ' on' : '') + '" data-style="' + UI.esc(s) + '" aria-pressed="' + (i === 0) + '">' + UI.esc(s) + '</button>';
+    }).join('');
+    var preBlock = pre.videoTitle || pre.cutSummary
+      ? '<div class="ag-prefill">' +
+          '<span class="ag-pre-label">방금 분석한 롱폼</span>' +
+          (pre.videoTitle ? '<p class="ag-pre-title">' + UI.esc(pre.videoTitle) + '</p>' : '') +
+          (pre.videoUrl ? '<a class="ag-pre-url" href="' + UI.esc(pre.videoUrl) + '" target="_blank" rel="noopener">' + UI.esc(pre.videoUrl) + '</a>' : '') +
+          (pre.cutSummary ? '<ul class="ag-pre-cuts">' + pre.cutSummary.split('\n').map(function (l) { return '<li>' + UI.esc(l) + '</li>'; }).join('') + '</ul>' : '') +
+          '<span class="ag-pre-note">이 정보가 그대로 접수됩니다. 필요하면 아래에서 고쳐도 됩니다.</span>' +
+        '</div>'
+      : '';
+
+    return '' +
+      '<h2 id="modalTitle">컷편집·자막 대행 신청</h2>' +
+      '<p class="sub">' + UI.esc(c.desc || '3컷 그대로 숏폼 컷편집·자막까지 맡겨 주세요.') +
+        (c.freeNote ? '<br><b class="ag-free">' + UI.esc(c.freeNote) + '</b>' : '') + '</p>' +
+      preBlock +
+      '<form id="agForm" novalidate>' +
+        '<div class="field"><label for="agName">이름 <em class="req">필수</em></label>' +
+          '<input id="agName" type="text" autocomplete="name" maxlength="40" placeholder="홍길동" data-autofocus></div>' +
+        '<div class="field"><label for="agContact">연락처 <em class="req">필수</em></label>' +
+          '<input id="agContact" type="text" autocomplete="tel" maxlength="60" inputmode="text" placeholder="010-0000-0000 또는 카카오톡 ID">' +
+          '<span class="hint">휴대폰 번호나 오픈카톡에서 쓸 ID 중 편한 것으로 적어 주세요.</span></div>' +
+        '<div class="field"><label>패키지</label><div class="ag-pkgs" id="agPkgs">' + pkgHtml + '</div></div>' +
+        '<div class="field"><label>자막 스타일</label><div class="ag-styles" id="agStyles">' + styleHtml + '</div></div>' +
+        '<div class="field"><label for="agUrl">롱폼 주소 <span class="opt">선택</span></label>' +
+          '<input id="agUrl" type="text" inputmode="url" value="' + UI.esc(pre.videoUrl || '') + '" placeholder="youtube.com/watch?v=…"></div>' +
+        '<div class="field"><label for="agCuts">3컷 요약 <span class="opt">선택</span></label>' +
+          '<textarea id="agCuts" rows="3" placeholder="CUT 1 · 02:14 ~ 02:56 …">' + UI.esc(pre.cutSummary || '') + '</textarea></div>' +
+        '<div class="field"><label for="agMemo">요청사항 <span class="opt">선택</span></label>' +
+          '<textarea id="agMemo" rows="3" maxlength="1000" placeholder="예) 자막은 두껍게, 첫 컷은 인트로 빼고 시작"></textarea></div>' +
+        '<label class="ag-consent"><input type="checkbox" id="agConsent">' +
+          '<span>개인정보 수집·이용에 동의합니다 <em class="req">필수</em></span></label>' +
+        '<details class="ag-privacy"><summary>수집 항목과 보관 기간 보기</summary>' +
+          '<p>이름·연락처·신청한 영상 정보를 대행 상담과 작업 진행 목적으로만 사용합니다. 상담 종료 후 6개월 뒤 파기하며, 제3자에게 제공하지 않습니다. 동의는 언제든 철회할 수 있습니다.</p></details>' +
+        '<p class="err-inline" id="agError" role="alert"></p>' +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn btn-outline" data-close="1">닫기</button>' +
+          '<button type="submit" class="btn btn-primary" id="agSubmit">' + UI.esc(c.label || '무료로 신청하기') + '</button>' +
+        '</div>' +
+      '</form>';
+  }
+
+  function agencyDoneHtml(a) {
+    var c = ctaCfg();
+    var kakao = c.kakaoLink
+      ? '<a class="btn btn-primary" href="' + UI.esc(c.kakaoLink) + '" target="_blank" rel="noopener">카카오톡으로 바로 문의</a>'
+      : '';
+    return '' +
+      '<div class="ag-done">' +
+        '<div class="ag-done-icon"><svg width="26" height="26" aria-hidden="true"><use href="#i-check"/></svg></div>' +
+        '<h2 id="modalTitle">신청이 접수됐습니다</h2>' +
+        '<p class="ag-receipt">접수번호 <b>' + UI.esc(a.id || '-') + '</b></p>' +
+        '<p class="sub">남겨 주신 연락처로 <b>1영업일 안에</b> 연락드립니다. 영상 링크와 3컷 정보는 함께 접수됐습니다.</p>' +
+        (a.duplicate ? '<p class="ag-dup">같은 내용으로 이미 접수된 신청이 있어 기존 접수번호를 보여드렸습니다.</p>' : '') +
+        '<div class="modal-actions">' + kakao +
+          '<button type="button" class="btn btn' + (kakao ? '-outline' : '-primary') + '" data-close="1">닫기</button>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function openAgencyModal(opts) {
+    var p = state.cut;
+    var pre = {
+      videoUrl: (opts && opts.videoUrl) || (p && p.video ? p.video.url : ''),
+      videoTitle: (opts && opts.videoTitle) || (p && p.video ? p.video.title : ''),
+      cutSummary: (opts && opts.cutSummary) || cutSummaryText(p)
+    };
+    openModal(agencyModalHtml(pre), {
+      onOpen: function (m) {
+        var form = m.querySelector('#agForm');
+        var err = m.querySelector('#agError');
+        var pkgBox = m.querySelector('#agPkgs');
+        var styleBox = m.querySelector('#agStyles');
+        var chosen = { pkg: (ctaCfg().packages || [])[0] || null, style: (ctaCfg().captionStyles || ['깔끔 정보형'])[0] };
+
+        if (pkgBox) pkgBox.addEventListener('click', function (ev) {
+          var b = ev.target.closest('[data-pkg]');
+          if (!b) return;
+          UI.qsa('[data-pkg]', pkgBox).forEach(function (x) { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); });
+          b.classList.add('on'); b.setAttribute('aria-pressed', 'true');
+          chosen.pkg = (ctaCfg().packages || []).filter(function (x) { return x.key === b.getAttribute('data-pkg'); })[0] || chosen.pkg;
+        });
+        if (styleBox) styleBox.addEventListener('click', function (ev) {
+          var b = ev.target.closest('[data-style]');
+          if (!b) return;
+          UI.qsa('[data-style]', styleBox).forEach(function (x) { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); });
+          b.classList.add('on'); b.setAttribute('aria-pressed', 'true');
+          chosen.style = b.getAttribute('data-style');
+        });
+
+        form.addEventListener('submit', function (ev) {
+          ev.preventDefault();
+          var name = m.querySelector('#agName').value.trim();
+          var contact = m.querySelector('#agContact').value.trim();
+          var consent = m.querySelector('#agConsent').checked;
+          var fail = function (msg, focusId) {
+            err.textContent = msg;
+            var f = m.querySelector('#' + focusId);
+            if (f) f.focus();
+          };
+          err.textContent = '';
+          if (name.length < 2) return fail('이름을 2자 이상 입력해 주세요.', 'agName');
+          if (!validContact(contact)) return fail('연락처를 확인해 주세요. 휴대폰 번호(010-0000-0000) 또는 카카오톡 ID로 적어 주세요.', 'agContact');
+          if (!consent) return fail('개인정보 수집·이용 동의에 체크해 주세요.', 'agConsent');
+
+          var btn = m.querySelector('#agSubmit');
+          btn.disabled = true;
+          btn.textContent = '접수 중…';
+
+          API.agency({
+            name: name,
+            contact: contact,
+            package: chosen.pkg ? chosen.pkg.name : '',
+            packageKey: chosen.pkg ? chosen.pkg.key : '',
+            captionStyle: chosen.style,
+            videoUrl: m.querySelector('#agUrl').value.trim(),
+            videoTitle: pre.videoTitle,
+            cutSummary: m.querySelector('#agCuts').value.trim(),
+            memo: m.querySelector('#agMemo').value.trim(),
+            consentPrivacy: true,
+            consentMarketing: false,
+            utm: S.captureUtm(),
+            ref: (doc.referrer || '')
+          }).then(function (a) {
+            el('modalBody').innerHTML = agencyDoneHtml(a || {});
+            UI.toast('대행 신청이 접수됐습니다. 접수번호 ' + ((a && a.id) || ''), 'ok');
+          }).catch(function (e2) {
+            btn.disabled = false;
+            btn.textContent = ctaCfg().label || '무료로 신청하기';
+            err.textContent = (e2 && e2.message ? e2.message + ' ' : '') + '접수 저장에 실패했습니다. 잠시 후 다시 눌러 주세요.';
+          });
+        });
+      }
+    });
+  }
+
   function bindCutEvents() {
     var form = el('formCut');
     if (form) {
@@ -740,9 +913,7 @@
             channelId: state.cut ? state.cut.video.channelId : '',
             score: state.cut ? state.cut.cuts.length : '', grade: '', page: '롱폼→쇼츠 3컷'
           });
-          var link = (CFG.CUT_CTA || {}).link;
-          if (link) { root.open(link, '_blank', 'noopener'); UI.toast('새 창에서 열었습니다.'); }
-          else UI.toast('준비 중인 프로그램입니다. 문의는 설정된 연락처로 남겨 주세요.');
+          openAgencyModal();
         }
       });
     }
@@ -869,6 +1040,11 @@
         var ch2 = root.SD_SAMPLES.findByQuery(k2);
         if (ch2) { el('inputUrl').value = ch2.handle; run(ch2.handle); }
       }
+      var ag = ev.target.closest('[data-open-agency]');
+      if (ag) {
+        S.logEvent({ event: 'CTA클릭', channelTitle: '컷편집 대행', channelId: '', page: state.view || '' });
+        openAgencyModal();
+      }
     });
     doc.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape' && !el('modal').classList.contains('hidden')) closeModal();
@@ -918,7 +1094,7 @@
     state.focusRx = false;
   }
 
-  root.SD_APP = { run: run, state: state, goHome: goHome, openModal: openModal, closeModal: closeModal, settingsModal: settingsModal, privacyHtml: privacyHtml };
+  root.SD_APP = { run: run, state: state, goHome: goHome, openModal: openModal, closeModal: closeModal, settingsModal: settingsModal, privacyHtml: privacyHtml, openAgencyModal: openAgencyModal };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', boot);
   else boot();

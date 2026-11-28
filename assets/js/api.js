@@ -301,6 +301,37 @@
       .then(function (d) { return d.repurpose; });
   }
 
+  /* ---- v3.5: 컷편집·자막 대행 신청 접수 ---- */
+  function agency(payload) {
+    var base = apiBase();
+    if (!base) {
+      return Promise.reject(new ApiError('NO_SERVER', '대행 신청은 서버 연결이 필요합니다.',
+        '설정에서 Apps Script 웹앱 주소를 넣어 주세요.'));
+    }
+    var body = payload || {};
+    body.type = 'agency';
+    /* text/plain 으로 보내야 preflight(OPTIONS) 없이 Apps Script doPost 에 닿는다 */
+    return fetchJson(base, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body),
+      timeout: 25000
+    }).then(function (d) {
+      if (!d || d.ok !== true || !d.agency) {
+        var e = (d && d.error) || {};
+        throw new ApiError(e.code || 'PROXY', e.message || '접수를 저장하지 못했습니다.',
+          e.hint || '잠시 후 다시 시도해 주세요.');
+      }
+      return d.agency;
+    });
+  }
+
+  /* ---- v3.5: 대행문의 목록 [관리자] ---- */
+  function agencies(key, limit) {
+    return proxyJson('?action=agencies&key=' + encodeURIComponent(key || '') +
+      '&limit=' + encodeURIComponent(limit || 300), 30000).then(function (d) { return d.agencies || []; });
+  }
+
   /* ---- v2: 발굴채널(공개 연락처) 관리자 조회 ---- */
   function discover(key, limit) {
     return proxyJson('?action=discover&key=' + encodeURIComponent(key || '') +
@@ -385,6 +416,7 @@
     diagnose: diagnose, mode: mode, modeLabel: modeLabel,
     settings: settings, saveSettings: saveSettings, apiBase: apiBase, apiKey: apiKey,
     search: search, comments: comments, discover: discover, repurpose: repurpose,
+    agency: agency, agencies: agencies,
     ApiError: ApiError, fetchJson: fetchJson, SHORT_MAX: SHORT_MAX
   };
 })(typeof window !== 'undefined' ? window : globalThis);

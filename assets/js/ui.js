@@ -578,8 +578,22 @@
             (s.cached ? ' · 캐시' : '') + '</span>' +
         '</div>' +
         '<div class="sr-grid">' + s.videos.map(srCard).join('') + '</div>' +
+        agencySlim() +
         '<p class="table-note">떡상배수 = 조회수 ÷ 채널 구독자수 (1배 이상이면 구독자보다 많이 본 영상) · 반응도 = (좋아요+댓글) ÷ 조회수</p>' +
       '</section>';
+  }
+
+  /* v3.5 · 검색 결과 하단 대행 신청 진입점 */
+  function agencySlim() {
+    var c = CFG.CUT_CTA || {};
+    return '<section class="cut-upsell slim">' +
+      '<div class="cut-upsell-txt">' +
+        '<span class="chip-brand">대행</span>' +
+        '<h3>찾은 구간, 직접 자르기 번거로우시면</h3>' +
+        '<p>' + esc(c.desc || '롱폼 1편에서 뽑은 3컷 컷편집·자막까지 맡겨 주세요.') + '</p>' +
+      '</div>' +
+      '<button type="button" class="btn btn-primary cut-cta" data-open-agency="1">' + esc(c.label || '컷편집·자막 대행 신청') + '</button>' +
+    '</section>';
   }
 
   function renderComments(video, c) {
