@@ -302,15 +302,6 @@
       return { views: b.views, ratio: b.ratio, label: b.label, dateLabel: row ? kdate(row.publishedAt) : '' };
     });
     /* 최신이 오른쪽: recentBars 는 오래된→최신 순으로 이미 정렬됨 */
-    var bucketItems = r.buckets.map(function (b) {
-      return { label: b.label + ' (' + b.count + ')', value: b.avg, text: n(b.avg) + '회' };
-    });
-    var wdItems = r.weekdays.map(function (w) {
-      return {
-        label: w.label + '요일 (' + w.count + ')', value: w.avg, text: w.count ? n(w.avg) + '회' : '-',
-        color: 'linear-gradient(90deg,#38D6A8,#0FB98B)'
-      };
-    }).filter(function (w) { return true; });
 
     return '' +
       '<section class="panel" id="chartPanel">' +
@@ -319,16 +310,6 @@
           '<div class="chart-title">최근 쇼츠 조회수 흐름 (최근 ' + bars.length + '개)</div>' +
           '<div class="chart-sub">주황색 = 채널 평균 대비 3배 이상 터진 영상</div>' +
           '<div class="chart">' + barChart(bars, r.kpis.medianViews) + '</div>' +
-        '</div>' +
-        '<div class="chart-block">' +
-          '<div class="chart-title">영상 길이별 평균 조회수</div>' +
-          '<div class="chart-sub">가장 잘 나오는 길이 구간을 찾아 고정하는 것이 핵심입니다</div>' +
-          hBars(bucketItems) +
-        '</div>' +
-        '<div class="chart-block">' +
-          '<div class="chart-title">업로드 요일별 평균 조회수</div>' +
-          '<div class="chart-sub">표본이 1개뿐인 요일은 참고만 하세요</div>' +
-          hBars(wdItems) +
         '</div>' +
       '</section>';
   }
@@ -451,7 +432,184 @@
       '</div>';
   }
 
-  /* ------------------------------ 토스트 ------------------------------ */
+  /* ==================================================================
+     v2 · 골든 타임 & 최적 길이 (잠금 해제 영역)
+     ================================================================== */
+  function hmCell(c, maxAvg) {
+    if (!c.count) return '<div class="hm-cell empty" title="' + esc(c.dayLabel + '요일 ' + c.bucketLabel) + ' · 발행 0건"><span>-</span></div>';
+    var r = maxAvg ? Math.min(1, c.avg / maxAvg) : 0;
+    var alpha = 0.06 + r * 0.6;
+    return '<div class="hm-cell' + (c.count < 2 ? ' thin' : '') + '" style="background:rgba(255,46,91,' + alpha.toFixed(2) + ')"' +
+      ' title="' + esc(c.dayLabel + '요일 ' + c.bucketLabel + ' · ' + c.count + '편 · 평균 ' + exact(c.avg) + '회') + '">' +
+      '<b>' + n(c.avg) + '</b><i>' + c.count + '편</i></div>';
+  }
+
+  function renderGolden(r) {
+    var g = r.golden || {}, L = r.lengths || {};
+    var maxAvg = g.maxAvg || 0;
+    var head = '<div class="hm-row head"><div class="hm-day"></div>' +
+      SD_HOURS.map(function (h) { return '<div class="hm-th">' + esc(h.label) + '</div>'; }).join('') + '</div>';
+    var rows = '';
+    for (var day = 0; day < 7; day++) {
+      var cells = (g.cells || []).filter(function (c) { return c.day === day; })
+        .sort(function (a, b) { return SD_HOURS.map(function (x) { return x.key; }).indexOf(a.bucket) - SD_HOURS.map(function (x) { return x.key; }).indexOf(b.bucket); });
+      rows += '<div class="hm-row"><div class="hm-day">' + esc(['일', '월', '화', '수', '목', '금', '토'][day]) + '</div>' +
+        cells.map(function (c) { return hmCell(c, maxAvg); }).join('') + '</div>';
+    }
+
+    var bestLine = g.best
+      ? '<div class="golden-best"><b>' + esc(g.best.dayLabel) + '요일 ' + esc(g.best.bucketLabel) + '</b>가 가장 잘 나왔습니다 — 평균 <b>' + n(g.best.avg) + '회</b> (' + g.best.count + '편)' +
+        '<span>이 요일·시간대에 맞춰 업로드 시간을 고정해 보세요.</span></div>'
+      : '<div class="golden-best"><b>아직 판단할 표본이 부족합니다</b><span>같은 슬롯에 2편 이상 올라간 뒤 다시 보세요.</span></div>';
+
+    var maxMed = 0;
+    (L.buckets || []).forEach(function (b) { if (b.count >= 2 && b.median > maxMed) maxMed = b.median; });
+    var lenRows = (L.buckets || []).map(function (b) {
+      var w = maxMed ? Math.round(b.median / maxMed * 100) : 0;
+      var isBest = L.best && L.best.key === b.key;
+      return '<div class="len-row' + (isBest ? ' best' : '') + '">' +
+        '<span class="len-label">' + esc(b.label) + (isBest ? '<em>최적</em>' : '') + '</span>' +
+        '<span class="len-bar"><i style="width:' + (b.count ? Math.max(4, w) : 0) + '%"></i></span>' +
+        '<span class="len-val">' + (b.count ? n(b.median) + '회' : '-') + '<small>' + b.count + '편</small></span>' +
+      '</div>';
+    }).join('');
+
+    var advice = L.best
+      ? '가장 성과가 좋은 길이는 <b>' + esc(L.best.label) + '</b>(중간값 ' + n(L.best.median) + '회, ' + L.best.count + '편)입니다. 다음 2주는 이 길이로 고정하고 비교하세요.'
+      : '길이 구간별 표본이 아직 부족합니다. 같은 길이로 3편 이상 올리면 비교가 가능해집니다.';
+
+    return '' +
+      '<section class="panel" id="goldenPanel">' +
+        '<div class="panel-head"><h2>골든 타임 & 최적 길이</h2>' +
+          '<p>최근 쇼츠 ' + (g.used || 0) + '개의 발행 시각(한국시간)과 길이로 계산했습니다</p></div>' +
+        '<div class="golden-grid">' +
+          '<div class="golden-block">' +
+            '<div class="chart-title">요일 × 시간대 평균 조회수</div>' +
+            '<div class="chart-sub">진한 칸일수록 그 시간에 올린 영상이 잘 나왔습니다</div>' +
+            '<div class="hm">' + head + rows + '</div>' +
+            bestLine +
+          '</div>' +
+          '<div class="golden-block">' +
+            '<div class="chart-title">길이 구간별 성과 (중간값)</div>' +
+            '<div class="chart-sub">15초 이하 / 16~30초 / 31~45초 / 46초 이상</div>' +
+            '<div class="len-list">' + lenRows + '</div>' +
+            '<p class="golden-advice">' + advice + '</p>' +
+          '</div>' +
+        '</div>' +
+        '<p class="table-note">※ 발행 시각은 유튜브 공개 시각(UTC)을 한국시간으로 바꾼 값입니다. 표본이 적은 칸(1편)은 회색으로 표시했습니다.</p>' +
+      '</section>';
+  }
+
+  /* ==================================================================
+     v2 · 키워드 떡상 검색 화면
+     ================================================================== */
+  var SD_HOURS = (root.SD && root.SD.HOUR_BUCKETS) || [
+    { key: 'h0', label: '00~06시' }, { key: 'h6', label: '06~12시' },
+    { key: 'h12', label: '12~18시' }, { key: 'h18', label: '18~24시' }
+  ];
+
+  function renderExpect(s) {
+    var st = s.stats || {};
+    var days = s.days || 30;
+    if (!st.count) {
+      return '<section class="panel expect-empty"><div class="panel-head"><h2>기대 조회수 범위</h2></div>' +
+        '<p>최근 ' + days + '일 안에 관련 쇼츠를 찾지 못했습니다. 기간을 90일로 늘리거나 다른 키워드로 시도해 보세요.</p></section>';
+    }
+    var max = st.max || 1;
+    var left = Math.max(0, Math.min(98, st.p25 / max * 100));
+    var width = Math.max(2, Math.min(99 - left, (st.p75 - st.p25) / max * 100));
+    return '' +
+      '<section class="panel expect" id="expectPanel">' +
+        '<div class="expect-head">' +
+          '<div><span class="expect-badge">기대 조회수 범위</span>' +
+            '<h2>이 주제로 만들면 이 정도 나옵니다</h2>' +
+            '<p>"' + esc(s.query) + '" · 최근 ' + days + '일 · 관련 쇼츠 ' + st.count + '개 기준</p></div>' +
+        '</div>' +
+        '<div class="expect-range">' +
+          '<div class="ex-tile low"><span>하위 25%</span><b>' + n(st.p25) + '</b><i>회</i></div>' +
+          '<div class="ex-tile mid"><span>중간값</span><b>' + n(st.median) + '</b><i>회</i></div>' +
+          '<div class="ex-tile high"><span>상위 25%</span><b>' + n(st.p75) + '</b><i>회</i></div>' +
+        '</div>' +
+        '<div class="expect-bar"><i style="left:' + left.toFixed(1) + '%;width:' + width.toFixed(1) + '%"></i>' +
+          '<span class="ex-mark low" style="left:' + left.toFixed(1) + '%"></span>' +
+          '<span class="ex-mark high" style="left:' + (left + width).toFixed(1) + '%"></span></div>' +
+        '<p class="expect-note">평균 ' + n(st.avg) + '회 · 최고 ' + n(st.max) + '회. 중간값 아래로 떨어지는 영상은 후킹·길이를 다시 점검하세요.</p>' +
+      '</section>';
+  }
+
+  function srCard(v, i) {
+    var url = 'https://www.youtube.com/shorts/' + v.id;
+    var out = v.outlier ? v.outlier.toFixed(1) + '배' : '-';
+    var rea = v.reaction ? (v.reaction * 100).toFixed(1) + '%' : '-';
+    return '' +
+      '<article class="sr-card">' +
+        '<button type="button" class="sr-thumb" data-comments="' + esc(v.id) + '" data-vtitle="' + esc(v.title) + '" aria-label="베스트 댓글 보기">' +
+          thumbImg(v.thumb, v.channelTitle || v.title, v.id, 'sr-img') +
+          '<span class="sr-dur">' + esc(root.SD.durLabel(v.durationSec)) + '</span>' +
+          (i < 3 ? '<span class="sr-rank">TOP ' + (i + 1) + '</span>' : '') +
+          '<span class="sr-play"><svg width="16" height="16" aria-hidden="true"><use href="#i-play"/></svg></span>' +
+        '</button>' +
+        '<div class="sr-body">' +
+          '<h3 class="sr-title">' + esc(v.title) + '</h3>' +
+          '<p class="sr-chan">' + esc(v.channelTitle) +
+            (v.subs ? ' · 구독자 ' + n(v.subs) + '명' : ' · 구독자 비공개') + '</p>' +
+          '<div class="sr-metrics">' +
+            '<span><b>' + n(v.views) + '</b>조회수</span>' +
+            '<span' + (v.outlier >= 1 ? ' class="hot"' : '') + '><b>' + out + '</b>떡상배수</span>' +
+            '<span><b>' + rea + '</b>반응도</span>' +
+          '</div>' +
+          '<div class="sr-actions">' +
+            '<button type="button" class="btn btn-ghost sm" data-comments="' + esc(v.id) + '" data-vtitle="' + esc(v.title) + '">베스트 댓글</button>' +
+            '<a class="btn btn-ghost sm" href="' + esc(url) + '" target="_blank" rel="noopener">원본 보기</a>' +
+            '<span class="sr-date">' + esc(kdate(v.publishedAt)) + '</span>' +
+          '</div>' +
+        '</div>' +
+      '</article>';
+  }
+
+  function renderSearchList(s) {
+    if (!s.videos || !s.videos.length) return '';
+    var labels = { views: '조회수순', outlier: '떡상배수순', reaction: '반응도순' };
+    return '' +
+      '<section class="sr-wrap" id="searchResults">' +
+        '<div class="sr-bar">' +
+          '<h3>"' + esc(s.query) + '" 떡상 쇼츠 <b>' + s.total + '개</b></h3>' +
+          '<span>' + esc(labels[s.order] || '') + ' · 최근 ' + s.days + '일' +
+            (s.cached ? ' · 캐시' : '') + '</span>' +
+        '</div>' +
+        '<div class="sr-grid">' + s.videos.map(srCard).join('') + '</div>' +
+        '<p class="table-note">떡상배수 = 조회수 ÷ 채널 구독자수 (1배 이상이면 구독자보다 많이 본 영상) · 반응도 = (좋아요+댓글) ÷ 조회수</p>' +
+      '</section>';
+  }
+
+  function renderComments(video, c) {
+    var items = (c && c.items) || [];
+    var kws = root.SD.extractKeywords(items.map(function (x) { return x.text; }), 12);
+    var chips = kws.length
+      ? '<div class="cm-kws">' + kws.map(function (k) {
+          return '<span class="cm-kw">' + esc(k.word) + '<i>' + k.count + '</i></span>';
+        }).join('') + '</div>'
+      : '<p class="cm-empty">키워드를 뽑을 만큼 댓글이 모이지 않았습니다.</p>';
+    var list = items.length
+      ? items.map(function (x, i) {
+          return '<li class="cm-item">' +
+            '<div class="cm-top"><span class="cm-idx">' + (i + 1) + '</span>' +
+            '<b>' + esc(x.author) + '</b><span class="cm-like">좋아요 ' + exact(x.likes) + '</span></div>' +
+            '<p>' + esc(x.text) + '</p></li>';
+        }).join('')
+      : '<li class="cm-none">아직 표시할 댓글이 없습니다. (댓글 꺼짐 또는 초기 영상)</li>';
+
+    return '' +
+      '<h2 id="modalTitle">베스트 댓글 뜯어보기</h2>' +
+      '<p class="sub cm-sub">' + esc(video.title || '') +
+        ' · 댓글 ' + exact((c && c.total) || items.length) + '개 중 관련도 상위 ' + items.length + '개</p>' +
+      '<div class="cm-block">' +
+        '<div class="cm-head">자주 나온 반응 키워드</div>' + chips +
+      '</div>' +
+      '<ol class="cm-list">' + list + '</ol>' +
+      '<p class="cm-note">유튜브 관련도순 상위 댓글입니다. 24시간 캐시되며, 댓글 작성자 정보는 공개된 값만 표시합니다.</p>';
+  }
+
   var toastTimer = null;
   function toast(msg, kind) {
     var t = el('toast');
@@ -479,6 +637,8 @@
     renderLock: renderLock, renderGate: renderGate, renderRx: renderRx,
     renderCharts: renderCharts, renderTop: renderTop, renderTable: renderTable,
     renderCTA: renderCTA, renderSide: renderSide,
+    renderGolden: renderGolden, renderExpect: renderExpect,
+    renderSearchList: renderSearchList, renderComments: renderComments,
     setSort: function (k) {
       if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = k === 'publishedAt' ? -1 : -1; }
     },

@@ -11,7 +11,7 @@
   var UI = root.SD_UI;
 
   var ADMIN_SESSION = 'sd_admin_ok';
-  var st = { tab: 'leads', q: '', serverKey: '', serverLeads: null, serverLogs: null, error: '' };
+  var st = { tab: 'leads', q: '', serverKey: '', serverLeads: null, serverLogs: null, serverDisc: null, error: '' };
 
   function isOk() {
     try { return root.sessionStorage.getItem(ADMIN_SESSION) === '1'; } catch (e) { return false; }
@@ -92,6 +92,21 @@
     { key: 'weekly', label: '주당' }, { key: 'engagement', label: '참여율(%)' }, { key: 'dataSource', label: '데이터' },
     { key: 'utm_source', label: 'utm_source' }, { key: 'sessionId', label: '세션' }, { key: 'sent', label: '서버' }
   ];
+  /* v2 · 발굴채널(공개 연락처) */
+  var DISC_COLS = [
+    { key: 'lastSeen', label: '최근수집' }, { key: 'channelTitle', label: '채널명' }, { key: 'handle', label: '핸들' },
+    { key: 'subs', label: '구독자' }, { key: 'publicEmail', label: '공개 이메일' }, { key: 'instagram', label: '인스타그램' },
+    { key: 'sources', label: '수집경로' }, { key: 'channelUrl', label: '채널 URL' }
+  ];
+
+  function flatDisc(list) {
+    return list.map(function (d) {
+      return {
+        lastSeen: d.lastSeen, channelTitle: d.channelTitle, handle: d.handle, subs: d.subs,
+        publicEmail: d.publicEmail, instagram: d.instagram, sources: d.sources, channelUrl: d.channelUrl
+      };
+    });
+  }
 
   function flatRows(leads) {
     return leads.map(function (l) {
@@ -140,10 +155,12 @@
     var lLogs = S.logs().map(function (l) { l._src = '로컬'; return l; });
     var sLeads = (st.serverLeads || []).map(function (l) { l._src = '서버'; return l; });
     var sLogs = (st.serverLogs || []).map(function (l) { l._src = '서버'; return l; });
+    var disc = flatDisc(st.serverDisc || []);
 
     var leads = sLeads.concat(lLeads);
     var logs = sLogs.concat(lLogs);
     var stats = computeStats(leads, logs);
+    stats.discover = disc.length;
 
     var q = st.q.toLowerCase();
     var fLeads = flatRows(leads).filter(function (r) {
@@ -154,6 +171,10 @@
       if (!q) return true;
       return JSON.stringify(r).toLowerCase().indexOf(q) >= 0;
     });
+    var fDisc = disc.filter(function (r) {
+      if (!q) return true;
+      return JSON.stringify(r).toLowerCase().indexOf(q) >= 0;
+    });
 
     host.innerHTML = '' +
       statCards(stats) +
@@ -161,6 +182,7 @@
         '<div class="admin-tabs">' +
           '<button type="button" class="admin-tab ' + (st.tab === 'leads' ? 'active' : '') + '" data-tab="leads">리드DB (' + leads.length + ')</button>' +
           '<button type="button" class="admin-tab ' + (st.tab === 'logs' ? 'active' : '') + '" data-tab="logs">진단로그 (' + logs.length + ')</button>' +
+          '<button type="button" class="admin-tab ' + (st.tab === 'discover' ? 'active' : '') + '" data-tab="discover">발굴채널 (' + disc.length + ')</button>' +
         '</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
           '<input type="search" id="adminSearch" placeholder="이메일·채널·UTM 검색" value="' + esc(st.q) + '">' +
@@ -171,7 +193,10 @@
       '<div class="admin-panel">' +
         (st.tab === 'leads'
           ? (sLeads.length ? '<p style="font-size:12.5px;color:#6B7B90;margin-bottom:10px">서버 ' + sLeads.length + '건 + 브라우저 ' + lLeads.length + '건</p>' : '') + tableHtml(fLeads, LEAD_COLS)
-          : (sLogs.length ? '<p style="font-size:12.5px;color:#6B7B90;margin-bottom:10px">서버 ' + sLogs.length + '건 + 브라우저 ' + lLogs.length + '건</p>' : '') + tableHtml(fLogs, LOG_COLS)) +
+          : st.tab === 'logs'
+          ? (sLogs.length ? '<p style="font-size:12.5px;color:#6B7B90;margin-bottom:10px">서버 ' + sLogs.length + '건 + 브라우저 ' + lLogs.length + '건</p>' : '') + tableHtml(fLogs, LOG_COLS)
+          : (fDisc.length ? '<p style="font-size:12.5px;color:#6B7B90;margin-bottom:10px">공개 이메일·인스타가 확인된 채널입니다. 서버 키를 넣고 새로고침하면 최신 목록을 불러옵니다.</p>' + tableHtml(fDisc, DISC_COLS)
+            : '<div class="admin-empty">아직 발굴된 채널이 없습니다. 채널 진단·키워드 검색을 하면 설명란에 공개된 이메일·인스타그램이 자동으로 저장됩니다.<br>서버 관리자 키를 넣고 새로고침해 보세요.</div>')) +
       '</div>' +
       '<div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">' +
         '<button type="button" class="btn btn-ghost" id="adminClear">브라우저 저장분 비우기</button>' +
@@ -192,8 +217,10 @@
     doc.getElementById('adminCsv').addEventListener('click', function () {
       if (st.tab === 'leads') {
         S.download('쇼츠닥터_리드DB_' + dateStr() + '.csv', S.toCSV(fLeads, LEAD_COLS));
-      } else {
+      } else if (st.tab === 'logs') {
         S.download('쇼츠닥터_진단로그_' + dateStr() + '.csv', S.toCSV(fLogs, LOG_COLS));
+      } else {
+        S.download('쇼츠닥터_발굴채널_' + dateStr() + '.csv', S.toCSV(fDisc, DISC_COLS));
       }
       UI.toast('CSV를 내려받았습니다. (Excel에서 바로 열립니다)');
     });
@@ -240,13 +267,15 @@
   function loadServer(host) {
     st.error = '불러오는 중…';
     render(host);
-    Promise.all([S.fetchServer(st.serverKey, 'leads'), S.fetchServer(st.serverKey, 'logs')])
+    Promise.all([S.fetchServer(st.serverKey, 'leads'), S.fetchServer(st.serverKey, 'logs'),
+      root.SD_API.discover(st.serverKey, 300).catch(function () { return []; })])
       .then(function (res) {
         st.serverLeads = (res[0] && res[0].leads) || [];
         st.serverLogs = (res[1] && res[1].logs) || [];
+        st.serverDisc = res[2] || [];
         st.error = '';
         render(host);
-        UI.toast('서버 데이터 ' + st.serverLeads.length + '건 / 로그 ' + st.serverLogs.length + '건을 불러왔습니다.', 'ok');
+        UI.toast('서버 데이터 ' + st.serverLeads.length + '건 / 로그 ' + st.serverLogs.length + '건 / 발굴채널 ' + st.serverDisc.length + '건을 불러왔습니다.', 'ok');
       })
       .catch(function (e) {
         st.error = (e && e.message) || '서버 조회 실패';

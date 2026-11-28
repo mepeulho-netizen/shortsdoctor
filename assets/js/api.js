@@ -248,6 +248,50 @@
   }
 
   /* --------------------- Apps Script 프록시 (①) --------------------- */
+  function proxyJson(qs, timeout) {
+    var base = apiBase();
+    if (!base) {
+      return Promise.reject(new ApiError('NO_SERVER', '떡상 검색·댓글은 서버 연결이 필요합니다.',
+        '설정에서 Apps Script 웹앱 주소를 넣어 주세요.'));
+    }
+    if (forcedDemo()) {
+      return Promise.reject(new ApiError('DEMO_SEARCH', '샘플 모드에서는 실제 검색을 할 수 없습니다.',
+        '설정에서 서버 주소를 확인하거나 ?demo=1 을 빼고 열어 주세요.'));
+    }
+    return fetchJson(base + qs, { timeout: timeout || 30000 }).then(function (data) {
+      if (!data || data.ok !== true) {
+        var e = (data && data.error) || {};
+        throw new ApiError(e.code || 'PROXY', e.message || '서버가 결과를 보내지 않았습니다.',
+          e.hint || '설정에서 서버 연결 상태를 확인해 주세요.');
+      }
+      return data;
+    });
+  }
+
+  /* ---- v2: 키워드 떡상 검색 ---- */
+  function search(q, days, order) {
+    var query = String(q || '').replace(/\s+/g, ' ').trim();
+    if (!query) return Promise.reject(new ApiError('BAD_INPUT', '검색어를 입력해 주세요.',
+      '예) 남자 머리, 자취 요리, 다이어트', false));
+    var qs = '?action=search&q=' + encodeURIComponent(query) +
+      '&days=' + encodeURIComponent(days || 30) +
+      '&order=' + encodeURIComponent(order || 'views');
+    return proxyJson(qs, 40000).then(function (d) { return d.search; });
+  }
+
+  /* ---- v2: 베스트 댓글 ---- */
+  function comments(videoId) {
+    if (!videoId) return Promise.reject(new ApiError('BAD_INPUT', '영상 ID가 없습니다.', '', false));
+    return proxyJson('?action=comments&id=' + encodeURIComponent(videoId), 30000)
+      .then(function (d) { return d.comments; });
+  }
+
+  /* ---- v2: 발굴채널(공개 연락처) 관리자 조회 ---- */
+  function discover(key, limit) {
+    return proxyJson('?action=discover&key=' + encodeURIComponent(key || '') +
+      '&limit=' + encodeURIComponent(limit || 300), 30000).then(function (d) { return d.discover || []; });
+  }
+
   function resolveProxy(ref, raw) {
     var base = apiBase();
     if (!/^https?:\/\//i.test(base)) {
@@ -325,6 +369,7 @@
   root.SD_API = {
     diagnose: diagnose, mode: mode, modeLabel: modeLabel,
     settings: settings, saveSettings: saveSettings, apiBase: apiBase, apiKey: apiKey,
+    search: search, comments: comments, discover: discover,
     ApiError: ApiError, fetchJson: fetchJson, SHORT_MAX: SHORT_MAX
   };
 })(typeof window !== 'undefined' ? window : globalThis);

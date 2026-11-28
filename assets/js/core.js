@@ -113,6 +113,185 @@
     return s ? m + '분 ' + s + '초' : m + '분';
   }
 
+  /* ============================ 2-1. v2 분석 ============================
+     골든 타임(요일×시간대) · 최적 길이(4구간) · 댓글 키워드 · 조회수 범위
+     모두 순수 함수라 node 에서 그대로 테스트한다.
+     ==================================================================== */
+  var HOUR_BUCKETS = [
+    { key: 'h0', label: '00~06시', from: 0, to: 6 },
+    { key: 'h6', label: '06~12시', from: 6, to: 12 },
+    { key: 'h12', label: '12~18시', from: 12, to: 18 },
+    { key: 'h18', label: '18~24시', from: 18, to: 24 }
+  ];
+  var LEN_BUCKETS = [
+    { key: 'l1', label: '15초 이하', max: 15 },
+    { key: 'l2', label: '16~30초', max: 30 },
+    { key: 'l3', label: '31~45초', max: 45 },
+    { key: 'l4', label: '46초 이상', max: 99999 }
+  ];
+
+  /* publishedAt(UTC ISO) → KST 요일·시 (브라우저 시간대와 무관하게 고정) */
+  function kstParts(iso) {
+    var t = new Date(iso).getTime();
+    if (!isFinite(t)) return null;
+    var d = new Date(t + 9 * 3600000);
+    return { day: d.getUTCDay(), hour: d.getUTCHours() };
+  }
+  function hourBucket(hour) {
+    for (var i = 0; i < HOUR_BUCKETS.length; i++) {
+      if (hour >= HOUR_BUCKETS[i].from && hour < HOUR_BUCKETS[i].to) return HOUR_BUCKETS[i];
+    }
+    return HOUR_BUCKETS[0];
+  }
+
+  function goldenTime(shorts) {
+    var cells = [], map = {};
+    for (var d = 0; d < 7; d++) {
+      for (var h = 0; h < HOUR_BUCKETS.length; h++) {
+        var key = d + ':' + HOUR_BUCKETS[h].key;
+        cells.push({ day: d, dayLabel: WEEKDAYS[d], bucket: HOUR_BUCKETS[h].key, bucketLabel: HOUR_BUCKETS[h].label, count: 0, avg: 0, sum: 0 });
+        map[key] = cells[cells.length - 1];
+      }
+    }
+    var used = 0, maxAvg = 0;
+    (shorts || []).forEach(function (v) {
+      var p = kstParts(v.publishedAt);
+      if (!p) return;
+      var b = hourBucket(p.hour);
+      var c = map[p.day + ':' + b.key];
+      if (!c) return;
+      c.count++;
+      c.sum += num(v.views);
+      used++;
+    });
+    cells.forEach(function (c) {
+      c.avg = c.count ? Math.round(c.sum / c.count) : 0;
+      if (c.count >= 2 && c.avg > maxAvg) maxAvg = c.avg;
+    });
+    var ranked = cells.filter(function (c) { return c.count >= 2; })
+      .sort(function (a, b) { return b.avg - a.avg; });
+    return {
+      cells: cells, used: used, maxAvg: maxAvg,
+      best: ranked[0] || null,
+      top3: ranked.slice(0, 3),
+      enough: used >= 8
+    };
+  }
+
+  function lengthBucketOf(sec) {
+    sec = num(sec);
+    for (var i = 0; i < LEN_BUCKETS.length; i++) if (sec <= LEN_BUCKETS[i].max) return LEN_BUCKETS[i];
+    return LEN_BUCKETS[LEN_BUCKETS.length - 1];
+  }
+
+  function lengthBuckets(shorts) {
+    var map = {}, out = [];
+    LEN_BUCKETS.forEach(function (b) {
+      var o = { key: b.key, label: b.label, count: 0, avg: 0, median: 0, top: 0, views: [] };
+      map[b.key] = o;
+      out.push(o);
+    });
+    (shorts || []).forEach(function (v) {
+      var b = lengthBucketOf(v.durationSec);
+      var o = map[b.key];
+      o.count++;
+      o.views.push(num(v.views));
+      o.top = Math.max(o.top, num(v.views));
+    });
+    out.forEach(function (o) {
+      o.avg = Math.round(mean(o.views));
+      o.median = Math.round(median(o.views));
+      delete o.views;
+    });
+    var ranked = out.filter(function (o) { return o.count >= 2; })
+      .sort(function (a, b) { return b.median - a.median; });
+    return { buckets: out, best: ranked[0] || null, total: (shorts || []).length };
+  }
+
+  var STOPWORDS = {
+    '진짜': 1, '너무': 1, '완전': 1, '그냥': 1, '이거': 1, '저거': 1, '그거': 1, '정말': 1,
+    '영상': 1, '유튜브': 1, '구독': 1, '좋아요': 1, '감사': 1, '감사합니다': 1, '고맙습니다': 1,
+    '사람': 1, '생각': 1, '하는': 1, '있는': 1, '없는': 1, '합니다': 1, '해주세요': 1, '했어요': 1,
+    '입니다': 1, '그리고': 1, '근데': 1, '제가': 1, '저도': 1, '저는': 1, '이런': 1, '저런': 1,
+    'the': 1, 'and': 1, 'you': 1, 'this': 1, 'that': 1, 'for': 1, 'with': 1, 'are': 1, 'was': 1,
+    'but': 1, 'not': 1, 'have': 1, 'from': 1, 'your': 1, 'lol': 1
+  };
+
+  /* 댓글 말투 꼬리(이네요/합니다/했는데 …)를 떼어 키워드를 깔끔하게 만든다 */
+  var ENDINGS = ['입니다', '습니다', '이네요', '했습니다', '했어요', '궁금했는데', '는데요', '해주세요',
+    '주세요', '합니다', '어요', '아요', '네요', '했고', '하면', '해서', '니까', '구나', '더라',
+    '인데', '는데', '했', '였', '네', '요', '다', '죠', '까', '고'];
+  var PARTICLES = ['한테서', '한테', '에서', '에게', '으로', '이랑', '랑', '을', '를', '은', '는',
+    '이', '가', '의', '에', '도', '만', '와', '과', '들', '로'];
+  function stem(w) {
+    var guard = 0, changed = true, i;
+    while (changed && guard++ < 2) {
+      changed = false;
+      for (i = 0; i < ENDINGS.length; i++) {
+        var e = ENDINGS[i];
+        if (w.length - e.length >= 2 && w.slice(-e.length) === e) {
+          w = w.slice(0, -e.length);
+          changed = true;
+          break;
+        }
+      }
+    }
+    for (i = 0; i < PARTICLES.length; i++) {
+      var p = PARTICLES[i];
+      if (w.length - p.length >= 2 && w.slice(-p.length) === p) { w = w.slice(0, -p.length); break; }
+    }
+    return w;
+  }
+
+  /* 베스트 댓글 → 자주 나온 키워드 */
+  function extractKeywords(texts, limit) {
+    var count = {}, order = [];
+    (texts || []).forEach(function (t) {
+      var s = String(t == null ? '' : t).toLowerCase()
+        .replace(/https?:\/\/\S+/g, ' ')
+        .replace(/[^0-9a-z\uAC00-\uD7A3\s]/g, ' ');
+      s.split(/\s+/).forEach(function (w) {
+        if (!w) return;
+        var ko = /[가-힣]/.test(w);
+        if (!ko) {
+          if (w.length < 3) return;
+        } else {
+          if (w.length < 2) return;
+          w = stem(w);
+          if (w.length < 2) return;
+        }
+        if (STOPWORDS[w]) return;
+        if (count[w] == null) { count[w] = 0; order.push(w); }
+        count[w]++;
+      });
+    });
+    var list = order.map(function (w) { return { word: w, count: count[w] }; })
+      .sort(function (a, b) { return (b.count - a.count) || (b.word.length - a.word.length); });
+    var strong = list.filter(function (x) { return x.count >= 2; });
+    var out = strong.slice(0, limit || 12);
+    if (out.length < 6) {
+      list.forEach(function (x) {
+        if (out.length >= 6) return;
+        if (strong.indexOf(x) < 0) out.push(x);
+      });
+    }
+    return out;
+  }
+
+  /* 조회수 배열 → 하위 25% · 중앙값 · 상위 25% */
+  function viewRange(values) {
+    var a = (values || []).map(num).filter(function (v) { return v >= 0; }).sort(function (x, y) { return x - y; });
+    if (!a.length) return { count: 0, p25: 0, median: 0, p75: 0, avg: 0, max: 0, min: 0 };
+    var at = function (p) {
+      var idx = (a.length - 1) * p, lo = Math.floor(idx), hi = Math.ceil(idx);
+      return Math.round(lo === hi ? a[lo] : a[lo] + (a[hi] - a[lo]) * (idx - lo));
+    };
+    return {
+      count: a.length, p25: at(0.25), median: at(0.5), p75: at(0.75),
+      avg: Math.round(mean(a)), max: a[a.length - 1], min: a[0]
+    };
+  }
+
   /* ============================ 3. 진단 ============================ */
   var WEIGHTS = { outlier: 30, consistency: 20, engagement: 25, format: 15, trend: 10 };
   var BENCH = {
@@ -177,6 +356,8 @@
       result.buckets = [];
       result.weekdays = [];
       result.recentBars = [];
+      result.golden = { cells: [], used: 0, maxAvg: 0, best: null, top3: [], enough: false };
+      result.lengths = { buckets: [], best: null, total: 0 };
       result.prescriptions = [];
       return result;
     }
@@ -337,6 +518,8 @@
     };
     result.buckets = buckets;
     result.weekdays = weekdays;
+    result.golden = goldenTime(recent);
+    result.lengths = lengthBuckets(recent);
     result.recentBars = recentBars;
     result.rows = rows;
     result.top = top;
@@ -463,6 +646,15 @@
     clamp: clamp,
     median: median,
     mean: mean,
+    goldenTime: goldenTime,
+    lengthBuckets: lengthBuckets,
+    lengthBucketOf: lengthBucketOf,
+    extractKeywords: extractKeywords,
+    viewRange: viewRange,
+    kstParts: kstParts,
+    hourBucket: hourBucket,
+    HOUR_BUCKETS: HOUR_BUCKETS,
+    LEN_BUCKETS: LEN_BUCKETS,
     BENCH: BENCH,
     WEIGHTS: WEIGHTS
   };

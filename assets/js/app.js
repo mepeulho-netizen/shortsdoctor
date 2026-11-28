@@ -10,29 +10,34 @@
   var S = root.SD_STORE;
   var API = root.SD_API;
   var SD = root.SD;
+  var REPORT = root.SD_REPORT;
 
   var state = {
     view: 'home',
+    tab: 'diag',
     input: '',
     channel: null,
     result: null,
     unlocked: false,
     userType: '',
     lastError: null,
-    busy: false
+    busy: false,
+    search: null,
+    searchBusy: false,
+    searchDone: false
   };
 
   function el(id) { return doc.getElementById(id); }
   function show(view) {
     state.view = view;
-    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin'].forEach(function (v) {
+    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch'].forEach(function (v) {
       var node = el(v);
       if (node) node.classList.toggle('hidden', v !== ('view' + view.charAt(0).toUpperCase() + view.slice(1)));
     });
     if (view !== 'result') root.scrollTo({ top: 0, behavior: 'smooth' });
   }
   function showId(viewId) {
-    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin'].forEach(function (v) {
+    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch'].forEach(function (v) {
       var node = el(v);
       if (node) node.classList.toggle('hidden', v !== viewId);
     });
@@ -259,7 +264,7 @@
     if (!state.unlocked) {
       html += UI.renderLock();
     } else {
-      html += UI.renderRx(r) + UI.renderCharts(r) + UI.renderTop(r) + UI.renderTable(r) + UI.renderCTA(state.userType || 'creator', r);
+      html += UI.renderRx(r) + UI.renderGolden(r) + UI.renderCharts(r) + UI.renderTop(r) + UI.renderTable(r) + UI.renderCTA(state.userType || 'creator', r);
     }
     el('mainCol').innerHTML = html;
   }
@@ -482,6 +487,143 @@
     el('inputUrl').focus();
   }
 
+  /* ==================================================================
+     v2 · 탭 전환
+     ================================================================== */
+  function setTab(tab) {
+    state.tab = tab;
+    UI.qsa('[data-tab-btn]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-tab-btn') === tab);
+    });
+    doc.body.classList.toggle('tab-search', tab === 'search');
+    if (tab === 'search') {
+      showId('viewSearch');
+      if (!state.searchDone && !state.searchBusy) runSearch();
+    } else if (state.result) {
+      showId('viewResult');
+    } else {
+      showId('viewHome');
+    }
+  }
+
+  /* ==================================================================
+     v2 · 키워드 떡상 검색
+     ================================================================== */
+  function searchLoading(q) {
+    var skel = '';
+    for (var i = 0; i < 4; i++) skel += '<div class="sr-card skel-card"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>';
+    return '<div class="search-loading"><div class="spinner" role="status" aria-live="polite"></div>' +
+      '<p><b>"' + UI.esc(q) + '"</b> 최근 쇼츠를 모으고 있습니다…</p>' +
+      '<p class="loading-sub">검색 → 영상 지표 → 채널 구독자 순서로 진행합니다. (5~15초)</p></div>' +
+      '<div class="sr-grid">' + skel + '</div>';
+  }
+
+  function searchErrorHtml(err) {
+    var e = err || {};
+    return '<div class="search-error">' +
+      '<h3>' + UI.esc(e.message || '검색하지 못했습니다.') + '</h3>' +
+      (e.hint ? '<p>' + UI.esc(e.hint) + '</p>' : '') +
+      '<p class="search-error-code">' + UI.esc(e.code || 'ERROR') + '</p></div>';
+  }
+
+  function runSearch() {
+    if (state.searchBusy) return;
+    var q = el('searchQ') ? el('searchQ').value.trim() : '';
+    if (!q) {
+      if (el('searchError')) el('searchError').textContent = '키워드를 입력해 주세요. 예) 남자 머리';
+      if (el('searchQ')) el('searchQ').focus();
+      return;
+    }
+    var days = el('searchDays') ? el('searchDays').value : '30';
+    var order = el('searchOrder') ? el('searchOrder').value : 'views';
+    state.searchBusy = true;
+    el('searchError').textContent = '';
+    el('searchBody').innerHTML = searchLoading(q);
+
+    API.search(q, days, order).then(function (s) {
+      state.searchBusy = false;
+      state.searchDone = true;
+      state.search = s;
+      var note = (s.videos && s.videos.length)
+        ? ''
+        : '<div class="search-error"><h3>결과가 없습니다</h3><p>' + UI.esc(s.note || '기간을 늘리거나 다른 키워드로 시도해 보세요.') + '</p></div>';
+      el('searchBody').innerHTML = UI.renderExpect(s) + note + UI.renderSearchList(s);
+      bindSearchEvents();
+      S.logEvent({
+        event: '검색', channelTitle: '검색: ' + q.slice(0, 60), dataSource: 'proxy',
+        score: s.stats ? s.stats.median : '', grade: '', outlier: '', weekly: '', engagement: ''
+      });
+      if (root.history && root.history.replaceState) {
+        try { root.history.replaceState({}, '', '?tab=search&q=' + encodeURIComponent(q)); } catch (e) {}
+      }
+    }).catch(function (err) {
+      state.searchBusy = false;
+      el('searchBody').innerHTML = searchErrorHtml(err);
+    });
+  }
+
+  function bindSearchEvents() {
+    UI.qsa('[data-comments]').forEach(function (b) {
+      if (b.__bound) return;
+      b.__bound = true;
+      b.addEventListener('click', function () {
+        openComments(b.getAttribute('data-comments'), b.getAttribute('data-vtitle') || '');
+      });
+    });
+  }
+
+  /* ==================================================================
+     v2 · 베스트 댓글 뜯어보기
+     ================================================================== */
+  function openComments(videoId, title) {
+    if (!videoId) return;
+    openModal('<h2 id="modalTitle">베스트 댓글</h2>' +
+      '<p class="sub">' + UI.esc(title || '') + '</p>' +
+      '<div class="cm-loading"><span class="spinner sm"></span> 댓글을 가져오는 중…</div>');
+    API.comments(videoId).then(function (c) {
+      el('modalBody').innerHTML = UI.renderComments({ id: videoId, title: title }, c);
+    }).catch(function (e) {
+      el('modalBody').innerHTML = '<h2 id="modalTitle">댓글을 불러오지 못했습니다</h2>' +
+        '<p class="sub">' + UI.esc(e.message || '알 수 없는 오류') + '</p>' +
+        (e.hint ? '<div class="state-hint">' + UI.esc(e.hint) + '</div>' : '') +
+        '<div class="modal-actions"><a class="btn btn-outline" href="https://www.youtube.com/shorts/' + UI.esc(videoId) + '" target="_blank" rel="noopener">유튜브에서 보기</a>' +
+        '<button type="button" class="btn btn-primary" data-close="1">닫기</button></div>';
+    });
+  }
+
+  /* ==================================================================
+     v2 · 성적표 이미지 저장
+     ================================================================== */
+  function saveReport() {
+    if (!state.result || !state.channel || !REPORT) return;
+    var canvas;
+    try {
+      canvas = REPORT.render(state.result, state.channel);
+    } catch (e) {
+      UI.toast('이미지를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.', 'error');
+      return;
+    }
+    var url = REPORT.dataUrl(canvas);
+    REPORT.save(canvas, state.channel).then(function () {
+      UI.toast('성적표 이미지를 저장했습니다. (1080×1350 PNG)', 'ok');
+    }, function () {
+      UI.toast('자동 저장이 막혔습니다. 아래 이미지를 길게 눌러 저장하세요.', 'error');
+    });
+    openModal('<h2 id="modalTitle">성적표 이미지</h2>' +
+      '<p class="sub">1080×1350 PNG · 인스타그램·카카오톡 공유용</p>' +
+      '<div class="report-preview"><img src="' + url + '" alt="쇼츠닥터 성적표"></div>' +
+      '<p class="cm-note">저장이 안 되면 이미지를 길게 눌러 “사진에 저장”을 선택하세요.</p>' +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn btn-outline" data-close="1">닫기</button>' +
+        '<button type="button" class="btn btn-primary" id="reportSaveAgain">이미지 저장</button>' +
+      '</div>', {
+      onOpen: function (m) {
+        var b = m.querySelector('#reportSaveAgain');
+        if (b) b.addEventListener('click', function () { REPORT.save(canvas, state.channel); });
+      }
+    });
+  }
+
   /* ------------------------------ 시작 ------------------------------ */
   function restoreSession() {
     try {
@@ -502,6 +644,32 @@
       run(el('inputUrl').value);
     });
     el('inputUrl').addEventListener('input', function () { el('homeError').textContent = ''; });
+    /* v2 탭 */
+    UI.qsa('[data-tab-btn]').forEach(function (b) {
+      b.addEventListener('click', function () { setTab(b.getAttribute('data-tab-btn')); });
+    });
+    if (el('formSearch')) {
+      el('formSearch').addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        state.searchDone = false;
+        runSearch();
+      });
+    }
+    ['searchDays', 'searchOrder'].forEach(function (id) {
+      var sel = el(id);
+      if (sel) sel.addEventListener('change', function () {
+        if (state.searchDone && el('searchQ').value.trim()) runSearch();
+      });
+    });
+    UI.qsa('[data-kw]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        el('searchQ').value = b.getAttribute('data-kw');
+        state.searchDone = false;
+        runSearch();
+      });
+    });
+    if (el('btnReport')) el('btnReport').addEventListener('click', saveReport);
+
     el('btnSettings').addEventListener('click', settingsModal);
     el('btnSettingsFoot').addEventListener('click', settingsModal);
     el('btnOpenSettingsErr').addEventListener('click', settingsModal);
@@ -547,6 +715,19 @@
     }
     var u = sp.get('u') || sp.get('url');
     var c = sp.get('c');
+    var tab = sp.get('tab');
+    var sq = sp.get('q');
+    if (tab === 'search' || sq) {
+      if (sq) {
+        el('searchQ').value = sq;
+        setTab('search');
+      } else {
+        state.searchDone = true;
+        setTab('search');
+      }
+      state.focusRx = false;
+      return;
+    }
     if (c) {
       var sch = root.SD_SAMPLES.findByQuery(c);
       if (sch) u = sch.handle;
