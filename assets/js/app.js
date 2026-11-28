@@ -33,14 +33,14 @@
   function el(id) { return doc.getElementById(id); }
   function show(view) {
     state.view = view;
-    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut'].forEach(function (v) {
+    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut', 'viewEdit'].forEach(function (v) {
       var node = el(v);
       if (node) node.classList.toggle('hidden', v !== ('view' + view.charAt(0).toUpperCase() + view.slice(1)));
     });
     if (view !== 'result') root.scrollTo({ top: 0, behavior: 'smooth' });
   }
   function showId(viewId) {
-    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut'].forEach(function (v) {
+    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut', 'viewEdit'].forEach(function (v) {
       var node = el(v);
       if (node) node.classList.toggle('hidden', v !== viewId);
     });
@@ -502,6 +502,7 @@
     });
     doc.body.classList.toggle('tab-search', tab === 'search');
     doc.body.classList.toggle('tab-cut', tab === 'cut');
+    doc.body.classList.toggle('tab-edit', tab === 'edit');
     if (tab === 'search') {
       showId('viewSearch');
       var q0 = el('searchQ') ? el('searchQ').value.trim() : '';
@@ -509,6 +510,9 @@
     } else if (tab === 'cut') {
       showId('viewCut');
       if (state.cutDone) renderCutResult();
+    } else if (tab === 'edit') {
+      showId('viewEdit');
+      if (root.SD_EDITOR) root.SD_EDITOR.onShow();
     } else if (state.result) {
       showId('viewResult');
     } else {
@@ -811,10 +815,11 @@
 
   function openAgencyModal(opts) {
     var p = state.cut;
+    var has = function (k) { return !!opts && Object.prototype.hasOwnProperty.call(opts, k); };
     var pre = {
-      videoUrl: (opts && opts.videoUrl) || (p && p.video ? p.video.url : ''),
-      videoTitle: (opts && opts.videoTitle) || (p && p.video ? p.video.title : ''),
-      cutSummary: (opts && opts.cutSummary) || cutSummaryText(p)
+      videoUrl: has('videoUrl') ? opts.videoUrl : (p && p.video ? p.video.url : ''),
+      videoTitle: has('videoTitle') ? opts.videoTitle : (p && p.video ? p.video.title : ''),
+      cutSummary: has('cutSummary') ? opts.cutSummary : cutSummaryText(p)
     };
     openModal(agencyModalHtml(pre), {
       onOpen: function (m) {
@@ -906,6 +911,31 @@
           var no = Number(cp.getAttribute('data-copy-cut'));
           var cut = (state.cut.cuts || []).filter(function (c) { return c.no === no; })[0];
           if (cut) copyText(cutCopyText(state.cut, cut), 'CUT ' + no + ' 대본·타임코드를 복사했습니다.');
+          return;
+        }
+        var ed = ev.target.closest('[data-edit-cut]');
+        if (ed && state.cut) {
+          var eno = Number(ed.getAttribute('data-edit-cut'));
+          var ecut = (state.cut.cuts || []).filter(function (c) { return c.no === eno; })[0];
+          if (ecut && root.SD_EDITOR) {
+            root.SD_EDITOR.init();
+            root.SD_EDITOR.prefill({
+              cutNo: ecut.no,
+              start: ecut.startSec,
+              end: ecut.endSec,
+              title: ecut.suggestedTitle,
+              hook: ecut.hookLine,
+              videoTitle: state.cut.video ? state.cut.video.title : '',
+              videoUrl: state.cut.video ? state.cut.video.url : ''
+            });
+            S.logEvent({
+              event: 'CTA클릭', channelTitle: '쇼츠 자동 편집',
+              channelId: state.cut.video ? state.cut.video.channelId : '',
+              score: ecut.score, grade: '', page: '롱폼→쇼츠 3컷'
+            });
+            setTab('edit');
+            UI.toast('CUT ' + eno + ' 구간·제목을 채웠습니다. 영상 파일만 올려 주세요.', 'ok');
+          }
           return;
         }
         var cta = ev.target.closest('[data-cut-cta]');
@@ -1045,7 +1075,8 @@
       var ag = ev.target.closest('[data-open-agency]');
       if (ag) {
         S.logEvent({ event: 'CTA클릭', channelTitle: '컷편집 대행', channelId: '', page: state.view || '' });
-        openAgencyModal();
+        // 떡상 검색 화면에서 열면 롱폼 3컷 정보는 미리 채우지 않는다 (엉뚱한 롱폼이 붙는 것 방지)
+        openAgencyModal(state.tab === 'search' ? { videoUrl: '', videoTitle: '', cutSummary: '' } : undefined);
       }
     });
     doc.addEventListener('keydown', function (ev) {
@@ -1067,6 +1098,11 @@
     if (tab === 'cut') {
       setTab('cut');
       if (u) { el('cutUrl').value = u; runCut(u); }
+      state.focusRx = false;
+      return;
+    }
+    if (tab === 'edit') {
+      setTab('edit');
       state.focusRx = false;
       return;
     }

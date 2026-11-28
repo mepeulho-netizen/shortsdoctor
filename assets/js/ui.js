@@ -682,6 +682,7 @@
         '</div>' +
         '<div class="cut-actions">' +
           '<a class="btn btn-primary" href="' + esc(c.youtubeJumpUrl) + '" target="_blank" rel="noopener">구간 바로 재생</a>' +
+          '<button type="button" class="btn btn-brand" data-edit-cut="' + no + '">이 구간 바로 편집</button>' +
           '<button type="button" class="btn btn-outline" data-copy-cut="' + no + '">대본·타임코드 복사</button>' +
         '</div>' +
       '</article>';
