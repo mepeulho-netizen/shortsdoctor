@@ -161,8 +161,9 @@
     if (c.perWeek >= 2) t.push({ cls: 'good', text: '주 ' + r1(c.perWeek) + '회 업로드' });
     if (c.engagement >= 0.06) t.push({ cls: 'good', text: '참여율 ' + (c.engagement * 100).toFixed(1) + '%' });
     if (c.subs < 5000) t.push({ cls: '', text: '단가 낮은 구간' });
-    if (c.email) t.push({ cls: '', text: '공개 이메일' });
-    return t.slice(0, 4);
+    if (c.email || c.insta) t.push({ cls: '', text: '공개 연락처' });
+    if (c.enriched) t.push({ cls: '', text: '최근 ' + c.count + '편 정밀 분석' });
+    return t.slice(0, 5);
   }
 
   /** 왜 지금 협찬하면 가성비가 좋은지 — 실제 수치 조합 문장 */
@@ -558,7 +559,11 @@
       /* 결과가 너무 적고 90일이 아니면 90일로 한 번 더 (캐시되면 무료) */
       if ((s.videos || []).length < 12 && state.days < 90) {
         return API.search(query, 90, 'outlier').then(function (s2) {
-          if ((s2.videos || []).length > (s.videos || []).length) { state.days = 90; return s2; }
+          if ((s2.videos || []).length > (s.videos || []).length) {
+            state.days = 90;
+            if ($('seedDays')) $('seedDays').value = '90';
+            return s2;
+          }
           return s;
         }, function () { return s; });
       }
