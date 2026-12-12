@@ -242,7 +242,7 @@
         '<div class="rm-tl">' + plan.pieces.map(function (p, i) { return pieceHtml(p, i, n); }).join('') + '</div>' +
         '<div class="rm-summary">' +
           '<span>합계 <b>' + fmtLong(plan.total) + '</b></span>' +
-          '<span>· 원본 대비 <b>' + (plan.total ? Math.round(plan.total / Math.max(1, (plan.pieces[n - 1].e - plan.pieces[0].s)) * 100) : 0) + '%</b> 재사용</span>' +
+          '<span>· 후킹 맛보기 ' + plan.pieces.filter(function (x) { return x.role === 'hook'; }).length + '회 + 본편 ' + (n - plan.pieces.filter(function (x) { return x.role === 'hook'; }).length) + '개</span>' +
           '<span>· 1.1x 적용 시 <b>' + fmtLong(plan.total / 1.1) + '</b></span>' +
         '</div>' +
         '<div class="rm-actions">' +
