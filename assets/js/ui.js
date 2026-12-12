@@ -541,17 +541,20 @@
     var url = 'https://www.youtube.com/shorts/' + v.id;
     var out = v.outlier ? v.outlier.toFixed(1) + '배' : '-';
     var rea = v.reaction ? (v.reaction * 100).toFixed(1) + '%' : '-';
+    var chanBtn = v.channelId
+      ? '<button type="button" class="sr-chan-btn" data-chan-id="' + esc(v.channelId) + '" data-chan-name="' + esc(v.channelTitle) + '" data-chan-subs="' + esc(v.subs || 0) + '" title="이 채널이 왜 터졌는지 보기">' + esc(v.channelTitle) + '</button>'
+      : esc(v.channelTitle);
     return '' +
       '<article class="sr-card">' +
-        '<button type="button" class="sr-thumb" data-comments="' + esc(v.id) + '" data-vtitle="' + esc(v.title) + '" aria-label="베스트 댓글 보기">' +
+        '<a class="sr-thumb" href="' + esc(url) + '" target="_blank" rel="noopener" aria-label="유튜브에서 이 쇼츠 보기">' +
           thumbImg(v.thumb, v.channelTitle || v.title, v.id, 'sr-img') +
           '<span class="sr-dur">' + esc(root.SD.durLabel(v.durationSec)) + '</span>' +
           (i < 3 ? '<span class="sr-rank">TOP ' + (i + 1) + '</span>' : '') +
           '<span class="sr-play"><svg width="16" height="16" aria-hidden="true"><use href="#i-play"/></svg></span>' +
-        '</button>' +
+        '</a>' +
         '<div class="sr-body">' +
-          '<h3 class="sr-title">' + esc(v.title) + '</h3>' +
-          '<p class="sr-chan">' + esc(v.channelTitle) +
+          '<h3 class="sr-title"><a href="' + esc(url) + '" target="_blank" rel="noopener" title="유튜브에서 보기">' + esc(v.title) + '</a></h3>' +
+          '<p class="sr-chan">' + chanBtn +
             (v.subs ? ' · 구독자 ' + n(v.subs) + '명' : ' · 구독자 비공개') + '</p>' +
           '<div class="sr-metrics">' +
             '<span><b>' + n(v.views) + '</b>조회수</span>' +
@@ -559,8 +562,8 @@
             '<span><b>' + rea + '</b>반응도</span>' +
           '</div>' +
           '<div class="sr-actions">' +
+            '<a class="btn btn-brand sm" href="' + esc(url) + '" target="_blank" rel="noopener">유튜브로 보기 ↗</a>' +
             '<button type="button" class="btn btn-ghost sm" data-comments="' + esc(v.id) + '" data-vtitle="' + esc(v.title) + '">베스트 댓글</button>' +
-            '<a class="btn btn-ghost sm" href="' + esc(url) + '" target="_blank" rel="noopener">원본 보기</a>' +
             '<span class="sr-date">' + esc(kdate(v.publishedAt)) + '</span>' +
           '</div>' +
         '</div>' +
@@ -738,6 +741,46 @@
       '<p class="table-note">구간은 자막 타임코드·설명란 챕터·베스트 댓글 타임스탬프·다시 본 구간을 점수화해 고릅니다. 자막이 막힌 영상은 챕터·댓글·길이 균등 분할로 계산합니다.</p>';
   }
 
+  /* v5 · 원본 롱폼 요약 + 추천 편집안 컨테이너 (카드는 remix.js 가 그림) */
+  function renderRepurposeV5(p) {
+    if (!p || !p.video) {
+      return '<div class="search-error"><h3>롱폼 정보를 읽지 못했습니다</h3><p>주소를 확인하거나 대본 타임스탬프로 추천 타임라인을 만들어 보세요.</p></div>';
+    }
+    var v = p.video;
+    var pd = v.publishedAt ? new Date(v.publishedAt) : null;
+    var plabel = pd && !isNaN(pd.getTime())
+      ? '게시 ' + pd.getFullYear() + '.' + (pd.getMonth() + 1) + '.' + pd.getDate() : '';
+    var meta = [
+      esc(v.durationLabel || ''),
+      '조회수 ' + n(v.views),
+      '댓글 ' + n(v.comments),
+      plabel
+    ].filter(Boolean);
+    var notices = (p.notices || []).length
+      ? '<ul class="cut-notices">' + p.notices.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'
+      : '';
+
+    return '' +
+      '<section class="cut-summary" id="cutResult">' +
+        '<div class="cut-video">' +
+          thumbImg(v.thumb, v.title, v.id, 'cut-thumb') +
+          '<div class="cut-vinfo">' +
+            '<span class="expect-badge">원본 롱폼</span>' +
+            '<h2>' + esc(v.title) + '</h2>' +
+            '<p class="cut-vmeta">' + meta.join(' · ') + '</p>' +
+            cutSignalChips(p.signals) +
+          '</div>' +
+          '<a class="btn btn-outline cut-open" href="' + esc(v.url) + '" target="_blank" rel="noopener">원본 열기</a>' +
+        '</div>' +
+        notices +
+      '</section>' +
+      '<div class="cut-bar">' +
+        '<h2>추천 편집안 <b>' + (p.cuts || []).length + '개</b></h2>' +
+        '<span>결론을 맨 앞에 꽂은 비선형 타임라인 · 조각 순서는 바꿀 수 있습니다</span>' +
+      '</div>' +
+      '<div id="remixPlans"></div>';
+  }
+
   var toastTimer = null;
   function toast(msg, kind) {
     var t = el('toast');
@@ -767,7 +810,8 @@
     renderCTA: renderCTA, renderSide: renderSide,
     renderGolden: renderGolden, renderExpect: renderExpect,
     renderSearchList: renderSearchList, renderComments: renderComments,
-    renderRepurpose: renderRepurpose, cutLoading: cutLoading, cutErrorHtml: cutErrorHtml,
+    renderRepurpose: renderRepurpose,
+    renderRepurposeV5: renderRepurposeV5, cutLoading: cutLoading, cutErrorHtml: cutErrorHtml,
     setSort: function (k) {
       if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = k === 'publishedAt' ? -1 : -1; }
     },

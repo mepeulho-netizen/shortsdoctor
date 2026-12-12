@@ -279,6 +279,26 @@
     return proxyJson(qs, 40000).then(function (d) { return d.search; });
   }
 
+  /* ---- v5: 채널 인사이트 (기존 channel 액션 재사용 — Apps Script 재배포 불필요) ---- */
+  function channelInfo(channelId) {
+    var id = String(channelId || '').trim();
+    if (!id) return Promise.reject(new ApiError('BAD_INPUT', '채널 ID가 없습니다.', '', false));
+    var q = /^UC[\w-]{22}$/.test(id) ? id : ('https://www.youtube.com/channel/' + id);
+    return proxyJson('?action=channel&q=' + encodeURIComponent(q), 45000).then(function (d) {
+      var ch = d.channel;
+      if (!ch) throw new ApiError('PROXY', '채널 정보를 보내지 않았습니다.', '잠시 후 다시 시도해 주세요.');
+      ch.source = 'proxy';
+      ch.shorts = (ch.shorts || []).map(function (v) {
+        return {
+          id: v.id, title: v.title, publishedAt: v.publishedAt, durationSec: Number(v.durationSec || 0),
+          views: Number(v.views || 0), likes: Number(v.likes || 0), comments: Number(v.comments || 0),
+          thumb: v.thumb || ''
+        };
+      });
+      return ch;
+    });
+  }
+
   /* ---- v2: 베스트 댓글 ---- */
   function comments(videoId) {
     if (!videoId) return Promise.reject(new ApiError('BAD_INPUT', '영상 ID가 없습니다.', '', false));
@@ -416,6 +436,7 @@
     diagnose: diagnose, mode: mode, modeLabel: modeLabel,
     settings: settings, saveSettings: saveSettings, apiBase: apiBase, apiKey: apiKey,
     search: search, comments: comments, discover: discover, repurpose: repurpose,
+    channelInfo: channelInfo,
     agency: agency, agencies: agencies,
     ApiError: ApiError, fetchJson: fetchJson, SHORT_MAX: SHORT_MAX
   };

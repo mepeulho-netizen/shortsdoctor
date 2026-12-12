@@ -33,14 +33,14 @@
   function el(id) { return doc.getElementById(id); }
   function show(view) {
     state.view = view;
-    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut', 'viewEdit'].forEach(function (v) {
+    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut', 'viewEdit', 'viewSeed'].forEach(function (v) {
       var node = el(v);
       if (node) node.classList.toggle('hidden', v !== ('view' + view.charAt(0).toUpperCase() + view.slice(1)));
     });
     if (view !== 'result') root.scrollTo({ top: 0, behavior: 'smooth' });
   }
   function showId(viewId) {
-    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut', 'viewEdit'].forEach(function (v) {
+    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut', 'viewEdit', 'viewSeed'].forEach(function (v) {
       var node = el(v);
       if (node) node.classList.toggle('hidden', v !== viewId);
     });
@@ -513,11 +513,15 @@
     } else if (tab === 'edit') {
       showId('viewEdit');
       if (root.SD_EDITOR) root.SD_EDITOR.onShow();
+    } else if (tab === 'seed') {
+      showId('viewSeed');
+      if (root.SD_SEED) { root.SD_SEED.bind(); root.SD_SEED.render(); }
     } else if (state.result) {
       showId('viewResult');
     } else {
       showId('viewHome');
     }
+    doc.body.classList.toggle('tab-seed', tab === 'seed');
   }
 
   /* ==================================================================
@@ -580,10 +584,28 @@
     UI.qsa('[data-comments]').forEach(function (b) {
       if (b.__bound) return;
       b.__bound = true;
-      b.addEventListener('click', function () {
+      b.addEventListener('click', function (ev) {
+        ev.preventDefault();
         openComments(b.getAttribute('data-comments'), b.getAttribute('data-vtitle') || '');
       });
     });
+    /* v5 · 채널명 클릭 → 외부 이동 없이 분석 모달 */
+    UI.qsa('[data-chan-id]').forEach(function (b) {
+      if (b.__boundChan) return;
+      b.__boundChan = true;
+      b.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        openChannelInsight(b.getAttribute('data-chan-id'), b.getAttribute('data-chan-name'), Number(b.getAttribute('data-chan-subs')) || 0);
+      });
+    });
+  }
+
+  /** 채널 분석 모달: 검색 결과에 있는 그 채널 영상으로 우선 계산하고, 채널 액션이 오면 정밀 갱신 */
+  function openChannelInsight(channelId, name, subs) {
+    if (!channelId || !root.SD_INSIGHT) return;
+    var known = ((state.search && state.search.videos) || []).filter(function (v) { return v.channelId === channelId; });
+    root.SD_INSIGHT.open({ id: channelId, title: name || (known[0] && known[0].channelTitle) || '채널', subs: subs || (known[0] && known[0].subs) || 0 }, known);
+    S.logEvent({ event: '채널모달', channelId: channelId, channelTitle: name || '', dataSource: 'proxy' });
   }
 
   /* ==================================================================
@@ -710,9 +732,50 @@
   function renderCutResult() {
     var p = state.cut;
     if (!p) return;
-    el('cutBody').innerHTML = UI.renderRepurpose(p);
+    el('cutBody').innerHTML = UI.renderRepurposeV5(p) +
+      '<section class="cut-upsell">' +
+        '<div class="cut-upsell-txt">' +
+          '<span class="chip-brand">대행 안내</span>' +
+          '<h3>' + UI.esc((CFG.CUT_CTA || {}).title || '직접 자르기 번거로우신가요?') + '</h3>' +
+          '<p>' + UI.esc((CFG.CUT_CTA || {}).desc || '') + '</p>' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary cut-cta" data-cut-cta="1">' + UI.esc((CFG.CUT_CTA || {}).label || '대행 안내 받기') + '</button>' +
+      '</section>';
+    if (root.SD_REMIX) {
+      root.SD_REMIX.setTarget('remixPlans');
+      root.SD_REMIX.fromRepurpose(p);
+      root.SD_REMIX.renderAll();
+    }
     showId('viewCut');
   }
+
+  /** v5 · 대본/타임스탬프만으로 추천 타임라인 (서버 없이도 동작) */
+  function runScriptPlan() {
+    if (!root.SD_REMIX) return;
+    var text = el('cutScript') ? el('cutScript').value : '';
+    if (!String(text || '').trim()) {
+      el('cutError').textContent = '대본을 붙여넣어 주세요. 예) 0:15 결론부터 말하면 이게 제일 중요합니다';
+      if (el('cutScript')) el('cutScript').focus();
+      return;
+    }
+    var res = root.SD_REMIX.fromScript(text, 1);
+    if (res && res.error) { el('cutError').textContent = res.error; return; }
+    el('cutError').textContent = '';
+    state.cutDone = true;
+    el('cutBody').innerHTML = '<div class="cut-bar"><h2>대본으로 만든 추천 편집안</h2>' +
+      '<span>타임스탬프를 읽어 후킹이 가장 강한 줄을 맨 앞에 배치했습니다</span></div><div id="remixPlans"></div>';
+    root.SD_REMIX.setTarget('remixPlans');
+    root.SD_REMIX.renderAll();
+    showId('viewCut');
+    S.logEvent({ event: '대본타임라인', channelTitle: '대본 추천', dataSource: 'local' });
+  }
+
+  var SCRIPT_EXAMPLE = '0:01 인트로, 오늘은 남자 머리 스타일링 3가지를 비교합니다\n' +
+    '0:09 첫 번째는 왁스 대신 크림을 쓰는 방식입니다\n' +
+    '0:15 결론부터 말하면 두 번째가 제일 무난합니다\n' +
+    '0:24 두 번째는 드라이 없이 손으로만 잡는 방법입니다\n' +
+    '0:33 세 번째는 옆머리를 눌러주는 순서가 핵심입니다\n' +
+    '0:41 정리하면 손에 남는 잔여감이 가장 적은 걸 고르세요';
 
   /* ==================================================================
      v3.5 · 컷편집·자막 대행 신청 모달
@@ -896,6 +959,10 @@
       form.addEventListener('submit', function (ev) { ev.preventDefault(); runCut(el('cutUrl').value); });
     }
     if (el('cutUrl')) el('cutUrl').addEventListener('input', function () { if (el('cutError')) el('cutError').textContent = ''; });
+    if (el('btnCutScriptPlan')) el('btnCutScriptPlan').addEventListener('click', runScriptPlan);
+    if (el('btnCutScriptExample')) el('btnCutScriptExample').addEventListener('click', function () {
+      if (el('cutScript')) { el('cutScript').value = SCRIPT_EXAMPLE; el('cutScript').focus(); }
+    });
     if (el('btnCutSample')) {
       el('btnCutSample').addEventListener('click', function () {
         var sch = CFG.CUT_SAMPLE || {};
@@ -1106,6 +1173,15 @@
       state.focusRx = false;
       return;
     }
+    if (tab === 'seed') {
+      setTab('seed');
+      if (sq && root.SD_SEED) {
+        el('seedQ').value = sq;
+        root.SD_SEED.run(sq);
+      }
+      state.focusRx = false;
+      return;
+    }
     if (tab === 'search' || sq) {
       if (sq) {
         el('searchQ').value = sq;
@@ -1132,7 +1208,7 @@
     state.focusRx = false;
   }
 
-  root.SD_APP = { run: run, state: state, goHome: goHome, openModal: openModal, closeModal: closeModal, settingsModal: settingsModal, privacyHtml: privacyHtml, openAgencyModal: openAgencyModal };
+  root.SD_APP = { run: run, state: state, goHome: goHome, openModal: openModal, closeModal: closeModal, settingsModal: settingsModal, privacyHtml: privacyHtml, openAgencyModal: openAgencyModal, setTab: setTab, openChannelInsight: openChannelInsight };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', boot);
   else boot();

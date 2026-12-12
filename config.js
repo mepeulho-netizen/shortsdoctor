@@ -7,7 +7,7 @@
 window.SD_CONFIG = {
   SERVICE_NAME: '쇼츠닥터',
   SERVICE_EN: 'ShortsDoctor',
-  VERSION: '4.5.0',
+  VERSION: '5.0.0',
 
   /* ------------------------------------------------------------------
      1) Google Apps Script 웹앱 URL
@@ -106,6 +106,20 @@ window.SD_CONFIG = {
     url: 'https://www.youtube.com/watch?v=aVCkZMH5Rco',
     label: '예시 롱폼으로 보기'
   },
+
+  /* ------------------------------------------------------------------
+     7-1) v5 추천 편집 · 비선형 리믹스
+     · 무료 서버(repurpose)가 뽑은 3컷을 '후킹 → 인트로 → 전개 → 마무리'
+       순서의 멀티컷 타임라인으로 다시 조립합니다.
+     · 대본/타임스탬프를 붙여넣으면 그 타임코드로 타임라인을 직접 짭니다.
+     ------------------------------------------------------------------ */
+  REMIX: {
+    hookSeconds: 2.2,        // 맨 앞에 꽂는 후킹(클라이맥스 미리보기) 길이
+    minPiece: 0.8,           // 이보다 짧은 조각은 버림
+    maxPiece: 10,            // 한 조각 최대 길이(초)
+    maxPieces: 14,           // 타임라인 최대 조각 수(편집기 필터 보호)
+    maxTotal: 90             // 추천 타임라인 총 길이 상한(초)
+  },
   CUT_CTA: {
     title: '직접 자르기 번거로우신가요?',
     desc: '위 3컷 그대로 숏폼 컷편집·자막까지 맡겨 주세요. 지금은 무료로 샘플 1컷을 만들어 드립니다.',
@@ -153,6 +167,58 @@ window.SD_CONFIG = {
     progressBar: {
       height: 12,             // 진행 바 두께(px, 1080 기준)
       track: 0.20             // 바탕(트랙) 불투명도
+    },
+
+    /* ---- v5 자막 (폰트·크기·모양) ---- */
+    subtitle: {
+      on: true,
+      font: 'pretendard',     // pretendard | noto | black | system
+      size: 1,                // 배율 (0.82 / 1 / 1.22 / 1.45)
+      titlePx: 92,            // 제목 기준 px (1080 폭 기준)
+      style: 'outline'        // outline | box | highlighter | twoline
+    },
+    fonts: {
+      pretendard: { label: 'Pretendard', family: '"Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif', weight: '800' },
+      noto:       { label: 'Noto Sans KR', family: '"Noto Sans KR", "Pretendard", "Malgun Gothic", sans-serif', weight: '900' },
+      black:      { label: '검은고딕', family: '"Black Han Sans", "Pretendard", sans-serif', weight: '400' },
+      system:     { label: '시스템 고딕', family: '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif', weight: '800' }
+    },
+
+    /* ---- v5 BGM: 직접 합성한 CC0 트랙 (assets/audio) ---- */
+    bgmVolume: 0.25,          // 기본 볼륨(0~1)
+    bgmTracks: [
+      { key: 'lofi',     name: '잔잔한 로파이',     desc: '차분한 정보·브이로그',   bpm: 76,  file: 'assets/audio/bgm-lofi.m4a' },
+      { key: 'tension',  name: '텐션 업 비트',      desc: '빠른 정보·리스트',       bpm: 124, file: 'assets/audio/bgm-tension.m4a' },
+      { key: 'acoustic', name: '브이로그 어쿠스틱', desc: '일상·감성·후기',         bpm: 92,  file: 'assets/audio/bgm-acoustic.m4a' },
+      { key: 'news',     name: '뉴스 정보 텐션',    desc: '분석·이슈·비교',         bpm: 104, file: 'assets/audio/bgm-news.m4a' }
+    ]
+  },
+
+  /* ------------------------------------------------------------------
+     8-1) v5 협찬 유망주 찾기 (브랜드 시딩) — 무료 4명 + 유료 잠금 퍼널
+     · 유튜브: YouTube Data API v3 실시간 (구독자 1만 미만만)
+     · 인스타그램: 공개 API가 없어 자동 수집하지 않습니다.
+       담당자가 직접 저장한 후보만 표시 (가짜 실시간 연동 금지)
+     · 멤버십 가격은 상담 때 안내합니다(비워 두면 '상담 후 안내'로 표시).
+     ------------------------------------------------------------------ */
+  SEEDING: {
+    maxSubs: 10000,        // 이 미만만 유망주로 분류
+    minSubs: 200,          // 너무 작은 채널(구독자 200 미만)은 제외
+    enrichCount: 8,        // 상위 N명은 채널 액션으로 최근 영상까지 정밀 분석
+    freeCount: 4,          // 무료로 여는 카드 수
+    maxCandidates: 24,     // 한 번에 보여 줄 최대 후보
+    maxDays: 90,
+    cacheMinutes: 30,      // 같은 키워드 재조회 방지(브라우저)
+    membership: {
+      name: '기업 시딩 멤버십',
+      price: '',           // 예: '월 49,000원' — 비우면 '상담 후 안내'
+      bullets: [
+        '전체 유망주 연락처·이메일 한 번에 열람',
+        'CSV 내보내기 · 카테고리별 후보 저장',
+        '시딩 제안 메일 템플릿 · 발송 이력 관리',
+        '매월 신규 유망주 알림'
+      ],
+      note: '결제는 상담 후 진행됩니다. 정식 요금·범위는 상담 때 안내드립니다.'
     }
   },
 
