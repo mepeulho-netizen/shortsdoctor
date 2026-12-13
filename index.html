@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="assets/css/v3.css?v=5.0.0">
 <link rel="stylesheet" href="assets/css/v4.css?v=5.0.0">
 <link rel="stylesheet" href="assets/css/v5.css?v=5.0.0">
+<link rel="stylesheet" href="assets/css/v6.css?v=6.0.0">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -348,6 +349,24 @@
               <span class="ed-sw-ui" aria-hidden="true"></span>
               <span class="ed-sw-tx"><b>자막 사용</b><i>끄면 글자 없이 영상만 나갑니다</i></span>
             </label>
+            <div class="ed-autosub" id="edAutoSub">
+              <div class="ed-autosub-head">
+                <b>🎙 자동 자막 <span class="ed-free">말하는 대로 · 단어 강조</span></b>
+                <span class="ed-autosub-left" id="edSttLeft"></span>
+              </div>
+              <p class="ed-hint">말소리를 인식해 자막을 만들고, <b>지금 말하는 단어를 강조색으로</b> 띄웁니다. 틀린 글자는 아래 목록에서 바로 고치세요.<br>
+                <span class="ed-autosub-privacy">자동 자막을 누르면 <b>선택 구간의 음성만</b> 인식 서버(Groq)로 보내 글자로 바꾸고, 쇼츠닥터는 음성을 저장하지 않습니다. 영상 화면은 전송되지 않습니다.</span></p>
+              <div class="ed-autosub-actions">
+                <button type="button" class="btn btn-primary sm" id="edSttRun" disabled>자동 자막 만들기</button>
+                <label class="ed-sw ed-sw-inline ed-autosub-sw">
+                  <input type="checkbox" id="edAutoSubOn" checked>
+                  <span class="ed-sw-ui" aria-hidden="true"></span>
+                  <span class="ed-sw-tx"><b>자동 자막 사용</b><i>켜 두면 아래 ‘하단 핵심 자막’ 대신 들어갑니다</i></span>
+                </label>
+              </div>
+              <p class="ed-jumpinfo" id="edSttInfo"></p>
+              <div class="ed-sublist" id="edSubList"></div>
+            </div>
             <div class="ed-field">
               <label for="edTitle">상단 후킹 제목</label>
               <input type="text" id="edTitle" maxlength="70" placeholder="예) 이거 하나만 바꿔도 3배 빨라집니다">
@@ -481,7 +500,7 @@
               </div>
             </div>
             <ul class="ed-notes">
-              <li>파일은 서버에 올라가지 않고 브라우저 안에서만 처리됩니다.</li>
+              <li>영상 파일은 서버에 올라가지 않고 브라우저 안에서만 처리됩니다. (자동 자막을 쓰면 선택 구간의 음성만 인식 서버로 전송)</li>
               <li>처음 한 번은 변환 엔진(약 32MB)을 내려받아 10~40초 걸립니다.</li>
               <li>인코딩 중에는 탭을 닫지 마세요. 30초 영상 기준 1080p 약 1~3분입니다.</li>
             </ul>
@@ -650,7 +669,7 @@
   <div style="padding:40px;text-align:center;font-family:sans-serif">쇼츠닥터는 자바스크립트가 필요합니다. 브라우저 설정에서 자바스크립트를 켜 주세요.</div>
 </noscript>
 
-<script src="config.js?v=5.0.1"></script>
+<script src="config.js?v=6.0.0"></script>
 <script src="assets/js/samples.js?v=5.0.0"></script>
 <script src="assets/js/core.js?v=5.0.0"></script>
 <script src="assets/js/api.js?v=5.0.0"></script>
@@ -663,7 +682,7 @@
 <script src="assets/js/report.js?v=5.0.0"></script>
 <script src="assets/js/ffmpeg-client.js?v=5.0.0"></script>
 <script src="assets/js/style.js?v=5.0.0"></script>
-<script src="assets/js/editor.js?v=5.0.0"></script>
+<script src="assets/js/editor.js?v=6.0.0"></script>
 <script src="assets/js/app.js?v=5.0.0"></script>
 </body>
 </html>

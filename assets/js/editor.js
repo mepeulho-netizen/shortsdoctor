@@ -63,6 +63,11 @@
     bgmVol: Number(ECFG.bgmVolume) || 0.25,
     bgmPlaying: '',
     bgmAudio: null,
+    /* v6 자동 자막 (음성 인식 + 단어 강조) */
+    subs: null,          // { key, pieces:[{s,e}] (원본 초), words:[{w,s,e}] (원본 초), segs:[...] }
+    autoSub: true,
+    sttBusy: false,
+    sttQuota: null,
     /* 레퍼런스 스타일 */
     styleNo: 0,
     tune: {
@@ -663,16 +668,23 @@
       if (empty) empty.style.display = 'none';
     }
 
+    var auto = hasAutoSubs();
     drawTextLayer(c, W, H, {
       on: state.subOn,
       title: state.title,
-      caption: state.caption,
+      caption: auto ? '' : state.caption,
       accent: state.accent,
       font: state.font,
       weight: fontWeight(),
       titlePx: state.titlePx,
       style: state.subStyle
     });
+
+    if (auto && isReady) {
+      var cur = previewSubAt(vid.currentTime);
+      if (cur) drawAutoSub(c, W, H, cur.seg, cur.active, 1, 0);
+      markSubRow(cur ? cur.idx : -1);
+    }
 
     if (isReady && piecesNow().length) {
       var l2 = locate(vid.currentTime);
@@ -756,6 +768,9 @@
     if (state.outUrl) { try { root.URL.revokeObjectURL(state.outUrl); } catch (e) {} }
     state.outUrl = ''; state.outBlob = null;
     $('edResult').classList.remove('on');
+    state.subs = null;
+    renderSubList(); sttInfo('');
+    if ($('edSttRun')) $('edSttRun').textContent = '자동 자막 만들기';
 
     var vid = $('edVideo');
     vid.src = state.fileUrl;
@@ -793,6 +808,7 @@
         try { vid.currentTime = state.start + 0.05; } catch (e) {}
         updateMeta();
         $('edGen').disabled = false;
+        renderSttLeft();
         scheduleDraw();
       });
     };
@@ -816,6 +832,8 @@
     $('edFile').style.display = 'none';
     $('edGen').disabled = true;
     $('edResult').classList.remove('on');
+    state.subs = null;
+    renderSubList(); sttInfo(''); renderSttLeft();
     updateMeta();
     drawPreview();
   }
@@ -872,7 +890,7 @@
     drawTextLayer(cc, W, H, {
       on: state.subOn,
       title: state.title,
-      caption: state.caption,
+      caption: hasAutoSubs() ? '' : state.caption,
       accent: state.accent,
       font: state.font,
       weight: fontWeight(),
@@ -1161,6 +1179,10 @@
   function buildGraph(opt, hasAudio) {
     var W = opt.W, H = opt.H, mode = opt.mode, pieces = opt.pieces;
     var n = pieces.length, tempo = opt.tempo;
+    /* 입력 번호는 buildArgs 의 순서에서 계산 (재시도로 bgm 을 빼도 어긋나지 않게) */
+    opt.barIdx = 2;
+    opt.bgmIdx = 2 + (opt.prog ? 1 : 0);
+    opt.subIdx = opt.bgmIdx + (opt.bgm ? 1 : 0);
     var q = Math.max(2, Math.round(W / 4)), r = Math.max(2, Math.round(H / 4));
     var lines = [], i;
 
@@ -1225,9 +1247,14 @@
 
     lines.push(vcur + '[1:v]overlay=0:0:eof_action=repeat[vov]');
     vcur = '[vov]';
+    if (opt.subs) {
+      /* 단어 강조 자막: 투명 PNG 시퀀스(ffconcat) 를 자막 밴드 위치에 합성 */
+      lines.push(vcur + '[' + opt.subIdx + ':v]overlay=0:' + opt.subY + ':eof_action=pass[vsub]');
+      vcur = '[vsub]';
+    }
     if (opt.prog) {
       var D = Math.max(0.1, opt.outDur);
-      lines.push(vcur + '[2:v]overlay=x=\'-W+W*t/' + fx(D) + '\':y=H-h:eof_action=repeat:shortest=0[vbar]');
+      lines.push(vcur + '[' + opt.barIdx + ':v]overlay=x=\'-W+W*t/' + fx(D) + '\':y=H-h:eof_action=repeat:shortest=0[vbar]');
       vcur = '[vbar]';
     }
     lines.push(vcur + 'format=yuv420p[v]');
@@ -1250,9 +1277,11 @@
   }
 
   function buildArgs(opt, graph, audioLabel) {
+    /* 입력 순서: 0 원본 · 1 ov.png · (bar.png) · (bgm.m4a) · (자막 시퀀스) — 번호는 opt.*Idx 와 일치해야 함 */
     var args = ['-ss', fx(opt.seek), '-i', opt.inName, '-i', 'ov.png'];
     if (opt.prog) args = args.concat(['-i', 'bar.png']);
     if (opt.bgm) args = args.concat(['-i', 'bgm.m4a']);
+    if (opt.subs) args = args.concat(['-f', 'concat', '-safe', '0', '-i', 'subs.txt']);
     args = args.concat(['-filter_complex', graph, '-map', '[v]']);
     if (audioLabel) args = args.concat(['-map', audioLabel, '-c:a', 'aac', '-b:a', '128k']);
     else args = args.concat(['-an']);
@@ -1343,11 +1372,21 @@
       /* 무음 자동 점프컷: 타임라인이 비었을 때만 (조각을 먼저 만들면 그 순서를 존중) */
       var an;
       var pieces;
+      var subsMatch = !!(state.subs && state.subs.key === subsKey());
       if (!state.timeline.length && state.jumpCut) {
-        setProgress(13, '무음 구간 분석 중…', '선택 구간의 오디오 파형을 브라우저에서 직접 계산합니다.');
-        an = await analyzeSegment(ff, inName, state.start, dur);
-        state.analysis = an;
-        var keeps = (an.keeps && an.keeps.length) ? an.keeps : [{ s: 0, e: dur }];
+        var keeps;
+        if (subsMatch && state.subs.pieces && state.subs.pieces.length) {
+          /* 자동 자막을 만들 때 쓴 구간을 그대로 써서 자막과 영상이 정확히 맞게 한다 */
+          keeps = state.subs.pieces.map(function (p) { return { s: p.s - state.start, e: p.e - state.start }; });
+          var keptSum = 0;
+          keeps.forEach(function (k) { keptSum += k.e - k.s; });
+          an = state.analysis || { keeps: keeps, removed: Math.max(0, Math.round((dur - keptSum) * 10) / 10), cuts: keeps.length, hasAudio: true, thr: 0 };
+        } else {
+          setProgress(13, '무음 구간 분석 중…', '선택 구간의 오디오 파형을 브라우저에서 직접 계산합니다.');
+          an = await analyzeSegment(ff, inName, state.start, dur);
+          state.analysis = an;
+          keeps = (an.keeps && an.keeps.length) ? an.keeps : [{ s: 0, e: dur }];
+        }
         pieces = expandPieces(keeps.map(function (k) { return { s: k.s + state.start, e: k.e + state.start, role: 'body' }; }));
         pieces = pieces.map(function (p) { return { s: p.s - seek, e: p.e - seek, z: p.z, role: p.role }; });
       } else {
@@ -1390,11 +1429,22 @@
         await ff.writeFile('bar.png', new Uint8Array(await bar.arrayBuffer()));
       }
 
+      var subCount = 0;
+      if (hasAutoSubs()) {
+        if (!subsMatch) {
+          toast('구간이 바뀌어 자동 자막 위치를 새 구간에 맞춰 넣습니다. 어긋나면 자동 자막을 다시 만들어 주세요.', 'error');
+        }
+        setProgress(19, '단어 강조 자막 그리는 중…', '');
+        var absPieces = pieces.map(function (p) { return { s: p.s + seek, e: p.e + seek }; });
+        subCount = await writeSubFrames(ff, W, H, absPieces, tempo, outDur);
+      }
+
       setProgress(22, '9:16 변환 시작…', '인코딩 중에는 브라우저 탭을 닫지 마세요.');
       var opt = {
         W: W, H: H, mode: state.mode, pieces: pieces, tempo: tempo,
         prog: !!state.progressBar, outDur: outDur, seek: seek, inName: inName,
-        bgm: !!track, bgmVol: state.bgmVol, bgmIdx: (state.progressBar ? 3 : 2)
+        bgm: !!track, bgmVol: state.bgmVol,
+        subs: subCount > 0, subY: subBand(H).y
       };
       state.progBase = 22;
       state.lastRatio = 22;
@@ -1450,7 +1500,8 @@
       if (state.timeline.length) bits.push('멀티컷 ' + state.timeline.length + '조각');
       else if (an.removed > 0.15) bits.push('무음 ' + an.removed.toFixed(1) + '초 컷');
       if (track) bits.push('BGM ' + track.name);
-      if (state.subOn && (state.title || state.caption)) bits.push('자막 ' + (FONTS[state.font] || {}).label);
+      if (subCount) bits.push('자동 자막 ' + ((state.subs && state.subs.segs.length) || 0) + '줄');
+      else if (state.subOn && (state.title || state.caption)) bits.push('자막 ' + (FONTS[state.font] || {}).label);
       if (used !== 'voice') bits.push(used === 'bgm' ? 'BGM만' : '오디오 없이');
       bits.push(mb(u8.length));
       bits.push(((Date.now() - t0) / 1000).toFixed(1) + '초 소요');
@@ -1460,6 +1511,7 @@
       $('edDownload').setAttribute('href', state.outUrl);
       $('edResult').classList.add('on');
       setProgress(100, '완료! 아래에서 미리보고 저장하세요.', '영상은 서버로 전송되지 않았습니다. 이 브라우저 안에서만 만들어졌습니다.');
+      if (subCount) await cleanupSubFrames(ff, subCount);
       try { ff.unlink(inName); } catch (e) {}
       try { ff.unlink('ov.png'); } catch (e) {}
       try { ff.unlink('bar.png'); } catch (e) {}
@@ -1762,6 +1814,589 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* v6 자동 자막 — 음성 인식(서버) + 단어 강조 자막(캔버스 → PNG 시퀀스)  */
+  /* ------------------------------------------------------------------ */
+  var SUBCFG = ECFG.autoSub || {};
+
+  function clientId() {
+    var k = 'sd_cid';
+    try {
+      var v = root.localStorage.getItem(k);
+      if (v && v.length >= 8) return v;
+      v = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+      root.localStorage.setItem(k, v);
+      return v;
+    } catch (e) {
+      if (!state._cid) state._cid = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+      return state._cid;
+    }
+  }
+
+  function apiBase() {
+    return (root.SD_STORE && root.SD_STORE.serverUrl && root.SD_STORE.serverUrl()) || CFG.API_BASE || '';
+  }
+
+  /** 지금 설정으로 렌더할 '남길 구간'을 식별하는 키 (바뀌면 자막을 다시 맞춰야 함) */
+  function subsKey() {
+    var f = state.file;
+    return JSON.stringify([
+      f ? f.name + ':' + f.size : '',
+      state.timeline.length ? state.timeline.map(function (p) { return [p.s, p.e]; }) : [state.start, state.end],
+      state.timeline.length ? 0 : (state.jumpCut ? 1 : 0),
+      state.tune.minSilence, state.tune.threshold
+    ]);
+  }
+
+  function hasAutoSubs() {
+    return !!(state.autoSub && state.subOn && state.subs && state.subs.segs && state.subs.segs.length);
+  }
+
+  function uint8ToB64(u8) {
+    var CH = 0x8000, parts = [];
+    for (var i = 0; i < u8.length; i += CH) {
+      parts.push(String.fromCharCode.apply(null, u8.subarray(i, i + CH)));
+    }
+    return root.btoa(parts.join(''));
+  }
+
+  async function ensureFF(onStage) {
+    var ff = state.ff;
+    if (!ff || !ff.loaded) {
+      ff = state.ff = new root.SD_FF.Client(workerURL());
+      ff.onLog = onFFLog;
+    }
+    if (!ff.loaded) {
+      await Promise.race([
+        ff.load(onStage || function () {}),
+        new Promise(function (_, reject) { root.setTimeout(function () { reject(new Error('FFMPEG_LOAD_TIMEOUT')); }, 120000); })
+      ]);
+    }
+    return ff;
+  }
+
+  async function writeInput(ff) {
+    var buf = await readFileBuffer(state.file);
+    var ext = (state.file.name.match(/\.[a-z0-9]+$/i) || ['.mp4'])[0].toLowerCase();
+    var inName = 'in' + (/^\.(mp4|m4v|mov|webm|mkv|avi)$/.test(ext) ? ext : '.mp4');
+    await ff.writeFile(inName, buf);
+    return inName;
+  }
+
+  /** 렌더할 구간(원본 초) — generate() 와 같은 규칙 */
+  async function keepPieces(ff, inName) {
+    var base = piecesNow().map(function (p) { return { s: p.s, e: p.e }; });
+    if (state.timeline.length || !state.jumpCut) return { pieces: base, an: null };
+    var dur = state.end - state.start;
+    var an = await analyzeSegment(ff, inName, state.start, dur);
+    var keeps = (an.keeps && an.keeps.length) ? an.keeps : [{ s: 0, e: dur }];
+    return { pieces: keeps.map(function (k) { return { s: k.s + state.start, e: k.e + state.start }; }), an: an };
+  }
+
+  /** 인식 서버 결과(이어 붙인 오디오 기준 초) → 원본 초 */
+  function tauToSrc(tau, pieces) {
+    var acc = 0;
+    for (var i = 0; i < pieces.length; i++) {
+      var d = pieces[i].e - pieces[i].s;
+      if (tau <= acc + d + 1e-6 || i === pieces.length - 1) return pieces[i].s + clamp(tau - acc, 0, d);
+      acc += d;
+    }
+    return pieces.length ? pieces[0].s : 0;
+  }
+
+  /** 단어들을 쇼츠용 짧은 자막 덩어리로 묶는다 (원본 초 기준) */
+  function buildSegments(words) {
+    var maxChars = Number(SUBCFG.maxChars) || 14;
+    var maxWords = Number(SUBCFG.maxWords) || 6;
+    var maxSpan = Number(SUBCFG.maxSpan) || 3.2;
+    var segs = [], cur = null, chars = 0;
+    words.forEach(function (w) {
+      var len = w.w.replace(/\s/g, '').length;
+      var prev = cur && cur.words[cur.words.length - 1];
+      var brk = !cur ||
+        (w.s - prev.e > 0.45) ||
+        (chars + len > maxChars) ||
+        (cur.words.length >= maxWords) ||
+        /[.?!。…]$/.test(prev.w) ||
+        (w.e - cur.words[0].s > maxSpan);
+      if (brk) {
+        cur = { words: [] };
+        segs.push(cur);
+        chars = 0;
+      }
+      cur.words.push({ w: w.w, s: w.s, e: Math.max(w.s + 0.05, w.e) });
+      chars += len;
+    });
+    segs.forEach(function (sg) {
+      sg.s = sg.words[0].s;
+      sg.e = sg.words[sg.words.length - 1].e;
+    });
+    return segs;
+  }
+
+  function segText(sg) { return sg.words.map(function (w) { return w.w; }).join(' '); }
+
+  /** 사용자가 자막 글자를 고치면 단어를 다시 나누고 시간은 글자 수 비율로 나눈다 */
+  function retextSegment(sg, text) {
+    var parts = String(text || '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return false;
+    var total = 0;
+    parts.forEach(function (p) { total += p.length; });
+    var t = sg.s, span = Math.max(0.2, sg.e - sg.s);
+    sg.words = parts.map(function (p) {
+      var d = span * p.length / Math.max(1, total);
+      var w = { w: p, s: t, e: t + d };
+      t += d;
+      return w;
+    });
+    return true;
+  }
+
+  function hiColor() {
+    var c = hexToRgb(state.accent || '#FFD400');
+    var lum = (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255;
+    /* 흰색·검정 같은 강조색은 자막 위에서 안 보이므로 노랑으로 */
+    if (lum > 0.92 || lum < 0.25) return '#FFD400';
+    return state.accent;
+  }
+
+  function subBand(H) {
+    return { y: Math.round(H * 0.56), h: Math.round(H * 0.30) };
+  }
+
+  /** 단어 강조 자막 한 장면을 그린다. yShift 로 밴드 캔버스에도 그릴 수 있다. */
+  function drawAutoSub(c, W, H, sg, active, pop, yShift) {
+    if (!sg || !sg.words || !sg.words.length) return;
+    var s = W / 1080;
+    var scaleUser = (Number(state.titlePx) || 92) / 92;
+    var fs = Math.round((Number(SUBCFG.fontPx) || 90) * s * scaleUser);
+    var weight = fontWeight();
+    var maxW = W - Math.round(110 * s);
+    var gap;
+    var lines;
+    for (var tries = 0; tries < 6; tries++) {
+      c.font = weight + ' ' + fs + 'px ' + fontCss();
+      gap = c.measureText(' ').width * 1.05;
+      lines = [];
+      var line = [], lw = 0;
+      sg.words.forEach(function (w, i) {
+        var ww = c.measureText(w.w).width;
+        if (line.length && lw + gap + ww > maxW) { lines.push({ items: line, w: lw }); line = []; lw = 0; }
+        line.push({ i: i, t: w.w, w: ww });
+        lw += (line.length > 1 ? gap : 0) + ww;
+      });
+      if (line.length) lines.push({ items: line, w: lw });
+      /* 두 줄이면 위아래 길이가 비슷하도록 다시 나눈다 (한 단어만 아래로 떨어지는 것 방지) */
+      if (lines.length === 2) {
+        var all = lines[0].items.concat(lines[1].items);
+        var bestK = -1, bestMax = Infinity;
+        for (var k = 1; k < all.length; k++) {
+          var w1 = 0, w2 = 0, q;
+          for (q = 0; q < k; q++) w1 += all[q].w + (q ? gap : 0);
+          for (q = k; q < all.length; q++) w2 += all[q].w + (q > k ? gap : 0);
+          var mx = Math.max(w1, w2);
+          if (mx < bestMax) { bestMax = mx; bestK = k; }
+        }
+        if (bestK > 0 && bestMax <= maxW) {
+          var a1 = all.slice(0, bestK), a2 = all.slice(bestK);
+          var sw = function (arr) { var t = 0; arr.forEach(function (it, ii) { t += it.w + (ii ? gap : 0); }); return t; };
+          lines = [{ items: a1, w: sw(a1) }, { items: a2, w: sw(a2) }];
+        }
+      }
+      var widest = 0;
+      lines.forEach(function (l) { widest = Math.max(widest, l.w); });
+      if (lines.length <= 2 && widest <= maxW) break;
+      fs = Math.round(fs * 0.9);
+    }
+    var band = subBand(H);
+    var lh = Math.round(fs * 1.22);
+    var blockH = lines.length * lh;
+    var cy = band.y + band.h / 2 + (yShift || 0);
+    var top = cy - blockH / 2;
+    var hi = hiColor();
+    var activeScale = Number(SUBCFG.activeScale) || 1.1;
+
+    c.save();
+    c.textBaseline = 'middle';
+    c.lineJoin = 'round';
+    c.miterLimit = 2;
+    if (pop && pop !== 1) {
+      c.translate(W / 2, cy); c.scale(pop, pop); c.translate(-W / 2, -cy);
+    }
+    lines.forEach(function (l, li) {
+      var x = (W - l.w) / 2;
+      var y = top + li * lh + lh / 2;
+      l.items.forEach(function (it) {
+        var isOn = it.i === active;
+        var cx = x + it.w / 2;
+        c.save();
+        if (isOn && activeScale !== 1) {
+          c.translate(cx, y); c.scale(activeScale, activeScale); c.translate(-cx, -y);
+        }
+        /* 그림자 → 두꺼운 외곽선 → 채우기 */
+        c.shadowColor = 'rgba(0,0,0,0.45)';
+        c.shadowBlur = Math.round(fs * 0.18);
+        c.shadowOffsetY = Math.round(fs * 0.06);
+        c.lineWidth = Math.round(fs * 0.2);
+        c.strokeStyle = 'rgba(6,8,14,0.96)';
+        c.strokeText(it.t, x, y);
+        c.shadowColor = 'transparent';
+        c.fillStyle = isOn ? hi : '#FFFFFF';
+        c.fillText(it.t, x, y);
+        c.restore();
+        x += it.w + gap;
+      });
+    });
+    c.restore();
+  }
+
+  /** 원본 초 → 결과 영상 초 (렌더 조각 기준). 잘린 구간이면 다음 조각 시작으로 붙인다. */
+  function srcToOut(t, pieces, tempo) {
+    var acc = 0, i, d;
+    for (i = 0; i < pieces.length; i++) {
+      d = pieces[i].e - pieces[i].s;
+      if (t >= pieces[i].s - 1e-4 && t <= pieces[i].e + 1e-4) return (acc + clamp(t - pieces[i].s, 0, d)) / tempo;
+      acc += d;
+    }
+    acc = 0;
+    var best = null, bestGap = Infinity, bestAcc = 0;
+    for (i = 0; i < pieces.length; i++) {
+      d = pieces[i].e - pieces[i].s;
+      var g = pieces[i].s - t;
+      if (g > 0 && g < bestGap && g < 0.6) { bestGap = g; best = i; bestAcc = acc; }
+      acc += d;
+    }
+    return best === null ? null : bestAcc / tempo;
+  }
+
+  /** 결과 영상 시간축의 자막 장면 목록 [{a,b,seg,active,pop}] */
+  function subTimeline(pieces, tempo, outDur) {
+    var segs = (state.subs && state.subs.segs) || [];
+    var shows = [];
+    segs.forEach(function (sg) {
+      var ws = [];
+      sg.words.forEach(function (w) {
+        var a = srcToOut(w.s, pieces, tempo);
+        var b = srcToOut(w.e, pieces, tempo);
+        if (a === null) return;
+        if (b === null || b < a) b = a + (w.e - w.s) / tempo;
+        ws.push({ w: w.w, a: a, b: b });
+      });
+      if (!ws.length) return;
+      /* 비선형 순서로 단어가 뒤로 튀면 그 자리에서 자막을 나눈다 */
+      var cur = [ws[0]];
+      for (var i = 1; i < ws.length; i++) {
+        if (ws[i].a < cur[cur.length - 1].a - 0.01 || ws[i].a - cur[cur.length - 1].b > 0.8) {
+          shows.push(cur); cur = [];
+        }
+        cur.push(ws[i]);
+      }
+      shows.push(cur);
+    });
+    shows.sort(function (x, y) { return x[0].a - y[0].a; });
+    var out = [];
+    var POP = 1 / 30;
+    shows.forEach(function (ws, k) {
+      var seg = { words: ws.map(function (w) { return { w: w.w }; }) };
+      var a = Math.max(0, ws[0].a);
+      var b = ws[ws.length - 1].b;
+      var next = shows[k + 1] ? shows[k + 1][0].a : outDur;
+      b = (next - b < 0.7) ? next : b + 0.25;
+      b = Math.min(b, outDur);
+      if (b - a < 0.05) return;
+      var t = a;
+      var activeAt = function (tt) {
+        var idx = 0;
+        for (var j = 0; j < ws.length; j++) if (ws[j].a <= tt + 1e-3) idx = j;
+        return idx;
+      };
+      if (SUBCFG.pop !== false) {
+        [0.84, 1.06].forEach(function (pp) {
+          if (t + POP < b) { out.push({ a: t, b: t + POP, seg: seg, active: activeAt(t), pop: pp }); t += POP; }
+        });
+      }
+      for (var j = 0; j < ws.length; j++) {
+        var wa = Math.max(t, ws[j].a);
+        var wb = j + 1 < ws.length ? Math.max(wa, ws[j + 1].a) : b;
+        if (j === 0) wa = t;
+        if (wb - wa > 0.004) out.push({ a: wa, b: Math.min(wb, b), seg: seg, active: j, pop: 1 });
+        t = Math.max(t, wb);
+      }
+    });
+    return out.filter(function (x) { return x.b - x.a > 0.004; });
+  }
+
+  function canvasPng(cv) {
+    return new Promise(function (resolve, reject) {
+      cv.toBlob(function (b) { b ? resolve(b) : reject(new Error('자막 이미지 생성 실패')); }, 'image/png');
+    });
+  }
+
+  /** 자막 장면을 투명 PNG 시퀀스로 만들고 ffconcat 목록을 쓴다. 반환: 장면 수 */
+  async function writeSubFrames(ff, W, H, pieces, tempo, outDur) {
+    var scenes = subTimeline(pieces, tempo, outDur);
+    if (!scenes.length) return 0;
+    var band = subBand(H);
+    var cv = doc.createElement('canvas');
+    cv.width = W; cv.height = band.h;
+    var cc = cv.getContext('2d');
+    cc.clearRect(0, 0, W, band.h);
+    var blank = await canvasPng(cv);
+    await ff.writeFile('sb_blank.png', new Uint8Array(await blank.arrayBuffer()));
+    var list = ['ffconcat version 1.0'];
+    var t = 0;
+    var push = function (name, d) {
+      if (d <= 0.004) return;
+      list.push("file '" + name + "'");
+      list.push('duration ' + d.toFixed(4));
+    };
+    for (var i = 0; i < scenes.length; i++) {
+      var sc = scenes[i];
+      if (sc.a > t + 0.004) push('sb_blank.png', sc.a - t);
+      cc.clearRect(0, 0, W, band.h);
+      drawAutoSub(cc, W, H, sc.seg, sc.active, sc.pop, -band.y);
+      var blob = await canvasPng(cv);
+      var name = 'sb' + i + '.png';
+      await ff.writeFile(name, new Uint8Array(await blob.arrayBuffer()));
+      push(name, sc.b - Math.max(t, sc.a));
+      t = Math.max(t, sc.b);
+      if (i % 12 === 0) setProgress(19 + 3 * (i / scenes.length), '단어 강조 자막 그리는 중… ' + (i + 1) + '/' + scenes.length, '');
+    }
+    push('sb_blank.png', Math.max(0.1, outDur + 1 - t));
+    list.push("file 'sb_blank.png'");
+    await ff.writeFile('subs.txt', new TextEncoder().encode(list.join('\n') + '\n'));
+    state.subFrameCount = scenes.length;
+    return scenes.length;
+  }
+
+  async function cleanupSubFrames(ff, n) {
+    for (var i = 0; i < n; i++) { try { await ff.unlink('sb' + i + '.png'); } catch (e) {} }
+    try { await ff.unlink('sb_blank.png'); } catch (e) {}
+    try { await ff.unlink('subs.txt'); } catch (e) {}
+  }
+
+  /** 미리보기용: 원본 재생 위치(초)에서 보이는 자막 */
+  function previewSubAt(t) {
+    var segs = (state.subs && state.subs.segs) || [];
+    for (var i = 0; i < segs.length; i++) {
+      var sg = segs[i];
+      var nextS = segs[i + 1] ? segs[i + 1].s : Infinity;
+      var end = (nextS - sg.e < 0.7) ? nextS : sg.e + 0.25;
+      if (t >= sg.s - 0.02 && t < end) {
+        var act = 0;
+        for (var j = 0; j < sg.words.length; j++) if (sg.words[j].s <= t + 0.01) act = j;
+        return { seg: sg, active: act, idx: i };
+      }
+    }
+    return null;
+  }
+
+  /* ---------------- 인식 실행 ---------------- */
+  async function runAutoSub() {
+    if (state.busy || state.sttBusy) return;
+    clearError();
+    if (!state.file) { toast('먼저 영상 파일을 올려 주세요.', 'error'); return; }
+    var base = apiBase();
+    if (!base) { showError('서버가 연결되지 않았습니다', 'config.js 의 API_BASE 를 확인해 주세요.', ''); return; }
+    var maxSec = (state.sttQuota && state.sttQuota.maxSec) || 100;
+    var rough = totalDur();
+    if (rough > maxSec + 0.5) {
+      showError('구간이 너무 깁니다', '자동 자막은 한 번에 ' + maxSec + '초까지 만들 수 있습니다. 구간을 줄여 주세요.', '현재 ' + fmtTimeLong(rough));
+      return;
+    }
+    state.sttBusy = true;
+    state.busy = true;
+    var btn = $('edSttRun');
+    if (btn) { btn.disabled = true; btn.textContent = '자막 만드는 중…'; }
+    $('edGen').disabled = true;
+    setProgress(3, '자동 자막 준비 중…', '변환 엔진(약 32MB)은 처음 한 번만 내려받습니다.');
+    var ff;
+    var inName = '';
+    try {
+      ff = await ensureFF(function (stage) { setProgress(6, stage, '변환 엔진은 처음 한 번만 내려받습니다.'); });
+      setProgress(12, '영상에서 음성만 꺼내는 중…', '');
+      inName = await writeInput(ff);
+      var kp = await keepPieces(ff, inName);
+      var pieces = kp.pieces.filter(function (p) { return p.e - p.s > 0.05; });
+      if (!pieces.length) throw new Error('NO_PIECES');
+      if (kp.an) { state.analysis = kp.an; }
+      var seek = Math.max(0, Math.floor(Math.min.apply(null, pieces.map(function (p) { return p.s; })) * 10) / 10);
+      var n = pieces.length;
+      var g = [];
+      var lbl = '';
+      if (n > 1) {
+        var sp = '';
+        for (var i = 0; i < n; i++) sp += '[sa' + i + ']';
+        g.push('[0:a]asplit=' + n + sp);
+      }
+      for (var k = 0; k < n; k++) {
+        g.push((n > 1 ? '[sa' + k + ']' : '[0:a]') + 'atrim=start=' + fx(pieces[k].s - seek) + ':end=' + fx(pieces[k].e - seek) + ',asetpts=PTS-STARTPTS[b' + k + ']');
+        lbl += '[b' + k + ']';
+      }
+      g.push(lbl + 'concat=n=' + n + ':v=0:a=1,aresample=16000[sa]');
+      var audioSec = 0;
+      pieces.forEach(function (p) { audioSec += p.e - p.s; });
+      try {
+        await ff.exec(['-ss', fx(seek), '-i', inName, '-filter_complex', g.join(';'), '-map', '[sa]',
+          '-ac', '1', '-c:a', 'flac', 'stt.flac']);
+      } catch (e) {
+        throw new Error('NO_AUDIO');
+      }
+      var au = await ff.readFile('stt.flac');
+      try { ff.unlink('stt.flac'); } catch (e) {}
+      var u8 = au instanceof Uint8Array ? au : new Uint8Array(au);
+      if (!u8 || u8.length < 1000) throw new Error('NO_AUDIO');
+
+      setProgress(40, '음성을 글자로 바꾸는 중…', fmtTimeLong(audioSec) + ' 분량 · 보통 몇 초면 끝납니다.');
+      var res = await root.SD_API.fetchJson(base, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ type: 'transcribe', cid: clientId(), sec: Math.round(audioSec * 100) / 100, mime: 'audio/flac', audio: uint8ToB64(u8) }),
+        timeout: 120000
+      });
+      if (!res || res.ok !== true) {
+        var er = (res && res.error) || {};
+        var ex = new Error(er.message || '자동 자막을 만들지 못했습니다.');
+        ex.code = er.code; ex.hint = er.hint;
+        throw ex;
+      }
+      var words = (res.words || []).map(function (w) {
+        return { w: String(w.w || '').trim(), s: tauToSrc(Number(w.s) || 0, pieces), e: tauToSrc(Number(w.e) || 0, pieces) };
+      }).filter(function (w) { return w.w; });
+      if (!words.length) throw new Error('NO_WORDS');
+      state.subs = { key: subsKey(), pieces: pieces, words: words, segs: buildSegments(words) };
+      state.autoSub = true;
+      var sw = $('edAutoSubOn'); if (sw) sw.checked = true;
+      if (typeof res.left === 'number') state.sttQuota = Object.assign({}, state.sttQuota || {}, { left: res.left, perDay: res.perDay, enabled: true });
+      renderSttLeft();
+      renderSubList();
+      sttInfo('자막 <b>' + state.subs.segs.length + '줄</b> · 단어 ' + words.length + '개를 만들었습니다. 틀린 글자는 아래에서 고치고 <b>쇼츠 MP4 생성</b>을 누르세요.');
+      setProgress(100, '자동 자막 완성!', '미리보기에서 재생해 확인해 보세요.');
+      var box = $('edProgress');
+      if (box) root.setTimeout(function () { box.classList.remove('on'); }, 1600);
+      scheduleDraw();
+      toast('자동 자막을 만들었습니다.', 'ok');
+    } catch (e) {
+      var msg = String((e && e.message) || e);
+      setProgress(0, '자동 자막 실패', '');
+      var b2 = $('edProgress'); if (b2) b2.classList.remove('on');
+      if (e && /^QUOTA/.test(e.code || '')) {
+        if (state.sttQuota) state.sttQuota.left = 0;
+        renderSttLeft();
+        showError(msg, e.hint || '내일 다시 이용해 주세요.', '');
+      } else if (e && e.code === 'STT_OFF') {
+        showError('자동 자막이 아직 준비 중입니다', e.hint || '관리자 설정 후 사용할 수 있습니다.', '');
+      } else if (/NO_AUDIO/.test(msg)) {
+        showError('음성을 찾지 못했습니다', '이 영상에는 오디오 트랙이 없거나 선택 구간이 무음입니다.', '');
+      } else if (/NO_WORDS/.test(msg)) {
+        showError('인식된 말이 없습니다', '말소리가 너무 작거나 배경음이 큰 구간일 수 있습니다. 다른 구간으로 시도해 주세요.', '');
+      } else if (/FFMPEG_LOAD|worker|Failed to fetch/i.test(msg)) {
+        showError('변환 엔진을 불러오지 못했습니다', '네트워크 문제입니다. 잠시 후 다시 시도해 주세요.', msg.slice(0, 160));
+      } else {
+        showError('자동 자막을 만들지 못했습니다', (e && e.hint) || '잠시 후 다시 시도해 주세요.', msg.slice(0, 180));
+      }
+    } finally {
+      if (ff && inName) { try { ff.unlink(inName); } catch (e) {} }
+      state.sttBusy = false;
+      state.busy = false;
+      if (btn) { btn.textContent = state.subs ? '자동 자막 다시 만들기' : '자동 자막 만들기'; }
+      $('edGen').disabled = !state.file;
+      renderSttLeft();
+    }
+  }
+
+  function sttInfo(html) {
+    var box = $('edSttInfo');
+    if (!box) return;
+    if (!html) { box.classList.remove('on'); box.innerHTML = ''; return; }
+    box.innerHTML = html;
+    box.classList.add('on');
+  }
+
+  function renderSttLeft() {
+    var tag = $('edSttLeft');
+    var btn = $('edSttRun');
+    var q = state.sttQuota;
+    var canRun = !!state.file && !state.busy;
+    if (tag) {
+      if (!q) { tag.textContent = ''; tag.className = 'ed-autosub-left off'; }
+      else if (q.enabled === false) { tag.textContent = '준비 중'; tag.className = 'ed-autosub-left off'; }
+      else { tag.textContent = '오늘 무료 ' + q.left + '/' + q.perDay + '회 남음'; tag.className = 'ed-autosub-left' + (q.left > 0 ? '' : ' off'); }
+    }
+    if (btn) btn.disabled = !canRun || (q && (q.enabled === false || q.left <= 0));
+  }
+
+  function loadSttQuota() {
+    var base = apiBase();
+    if (!base || !root.SD_API) return;
+    root.SD_API.fetchJson(base + '?action=sttquota&cid=' + encodeURIComponent(clientId()), { timeout: 15000 })
+      .then(function (r) {
+        /* 서버가 아직 자동 자막을 모르면(구버전) 버튼을 '준비 중'으로 둔다 */
+        state.sttQuota = (r && r.ok) ? r : { enabled: false, left: 0, perDay: 0 };
+        renderSttLeft();
+      })
+      .catch(function () { renderSttLeft(); });
+  }
+
+  function renderSubList() {
+    var box = $('edSubList');
+    if (!box) return;
+    var segs = (state.subs && state.subs.segs) || [];
+    if (!segs.length) { box.classList.remove('on'); box.innerHTML = ''; return; }
+    box.innerHTML = segs.map(function (sg, i) {
+      return '<div class="ed-sub-row" data-sub-row="' + i + '">' +
+        '<button type="button" class="ed-sub-time" data-sub-seek="' + i + '" title="이 자막 위치로 이동">' + fmtTimeLong(sg.s) + '</button>' +
+        '<input type="text" value="' + esc(segText(sg)) + '" data-sub-text="' + i + '" aria-label="자막 ' + (i + 1) + '">' +
+        '<button type="button" class="ed-sub-del" data-sub-del="' + i + '" title="이 자막 지우기" aria-label="자막 지우기">✕</button>' +
+      '</div>';
+    }).join('') +
+    '<div class="ed-sub-tools"><button type="button" class="ed-mini" id="edSubClear">자동 자막 모두 지우기</button></div>';
+    box.classList.add('on');
+
+    box.querySelectorAll('[data-sub-text]').forEach(function (inp) {
+      inp.addEventListener('change', function () {
+        var i = Number(inp.getAttribute('data-sub-text'));
+        var sg = state.subs && state.subs.segs[i];
+        if (!sg) return;
+        if (!retextSegment(sg, inp.value)) { state.subs.segs.splice(i, 1); renderSubList(); }
+        scheduleDraw();
+      });
+    });
+    box.querySelectorAll('[data-sub-del]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var i = Number(b.getAttribute('data-sub-del'));
+        if (state.subs) state.subs.segs.splice(i, 1);
+        renderSubList(); scheduleDraw();
+      });
+    });
+    box.querySelectorAll('[data-sub-seek]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var i = Number(b.getAttribute('data-sub-seek'));
+        var sg = state.subs && state.subs.segs[i];
+        var vid = $('edVideo');
+        if (sg && vid) { try { vid.currentTime = sg.s + 0.02; } catch (e) {} }
+      });
+    });
+    var clr = $('edSubClear');
+    if (clr) clr.addEventListener('click', function () {
+      state.subs = null;
+      renderSubList(); sttInfo(''); scheduleDraw();
+      var btn = $('edSttRun'); if (btn) btn.textContent = '자동 자막 만들기';
+    });
+  }
+
+  function markSubRow(idx) {
+    if (state._subNow === idx) return;
+    state._subNow = idx;
+    var box = $('edSubList');
+    if (!box) return;
+    box.querySelectorAll('.ed-sub-row.now').forEach(function (r) { r.classList.remove('now'); });
+    if (idx >= 0) {
+      var row = box.querySelector('[data-sub-row="' + idx + '"]');
+      if (row) row.classList.add('now');
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
   /* 초기화                                                              */
   /* ------------------------------------------------------------------ */
   function bind() {
@@ -1961,6 +2596,12 @@
     var gen = $('edGen');
     if (gen) gen.addEventListener('click', generate);
 
+    /* v6 자동 자막 */
+    var sttRun = $('edSttRun');
+    if (sttRun) sttRun.addEventListener('click', runAutoSub);
+    var autoOn = $('edAutoSubOn');
+    if (autoOn) autoOn.addEventListener('change', function () { state.autoSub = !!autoOn.checked; scheduleDraw(); });
+
     var again = $('edResultAgain');
     if (again) again.addEventListener('click', function () {
       $('edResult').classList.remove('on');
@@ -2051,6 +2692,7 @@
 
   function onShow() {
     init();
+    if (!state._quotaLoaded) { state._quotaLoaded = true; loadSttQuota(); }
     scheduleDraw();
   }
 
@@ -2065,6 +2707,14 @@
     _makeOverlay: makeOverlayBlob,
     _generate: generate,
     _timeline: function () { return piecesNow(); },
-    _total: totalDur
+    _total: totalDur,
+    /* 검수용: 인식 결과(원본 초 단어 목록)를 직접 넣어 렌더를 확인 */
+    _setWords: function (words) {
+      state.subs = { key: subsKey(), pieces: null, words: words, segs: buildSegments(words) };
+      state.autoSub = true;
+      renderSubList(); scheduleDraw();
+      return state.subs.segs.length;
+    },
+    _subTimeline: subTimeline
   };
 })(typeof window !== 'undefined' ? window : globalThis);

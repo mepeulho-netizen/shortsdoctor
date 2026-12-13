@@ -40,7 +40,7 @@ var SHEET_CACHE = 'API캐시';
 var SHEET_DISC = '발굴채널';
 var SHEET_AGENCY = '대행문의';
 var SS_NAME = '쇼츠닥터_DB';
-var VERSION = '3.5.0';
+var VERSION = '6.0.0';
 
 var HEAD_LOG = ['로그ID', '일시', '이벤트', '채널ID', '채널명', '채널URL', '구독자', '점수', '등급',
   '떡상배율', '주당업로드', '참여율', '데이터소스', 'utm_source', 'utm_medium', 'utm_campaign',
@@ -151,7 +151,8 @@ function doGet(e) {
     if (action === 'ping') {
       return out_({
         ok: true, service: '쇼츠닥터', version: VERSION,
-        features: ['channel', 'video', 'search', 'comments', 'repurpose', 'agency', 'discover', 'agencies', 'admin', 'stats', 'leads', 'logs'],
+        features: ['channel', 'video', 'search', 'comments', 'repurpose', 'agency', 'discover', 'agencies', 'admin', 'stats', 'leads', 'logs', 'transcribe', 'sttquota'],
+        stt: !!PROP.getProperty('GROQ_API_KEY'),
         time: new Date().toISOString()
       });
     }
@@ -197,6 +198,9 @@ function doGet(e) {
     }
     if (action === 'agency') {
       return out_(saveAgency_(p));
+    }
+    if (action === 'sttquota') {
+      return out_(sttQuota_(String(p.cid || '')));
     }
     if (action === 'agencies') {
       requireAdmin_(p.key);
@@ -245,6 +249,8 @@ function doPost(e) {
   try {
     var body = parseBody_(e);
     var type = body.type || body.action || 'log';
+    if (type === 'transcribe') return out_(transcribe_(body));
+    if (e.postData.contents.length > 20000) throw err_('TOO_BIG', '요청 본문이 너무 큽니다.');
     if (type === 'lead') return out_(saveLead_(body));
     if (type === 'agency') return out_(saveAgency_(body));
     return out_(saveLog_(body));
@@ -256,7 +262,8 @@ function doPost(e) {
 function parseBody_(e) {
   if (!e || !e.postData || !e.postData.contents) throw err_('BAD_INPUT', '요청 본문이 비어 있습니다.');
   var text = e.postData.contents;
-  if (text.length > 20000) throw err_('TOO_BIG', '요청 본문이 너무 큽니다.');
+  /* 자막 인식(transcribe)은 오디오(base64)가 실려 오므로 12MB 까지 허용, 나머지는 doPost 에서 20KB 로 제한 */
+  if (text.length > 12000000) throw err_('TOO_BIG', '요청 본문이 너무 큽니다.');
   try { return JSON.parse(text); } catch (err) { throw err_('BAD_JSON', 'JSON 형식이 아닙니다.'); }
 }
 
@@ -1120,6 +1127,176 @@ function nowStr_() {
 }
 function todayStr_() {
   return Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
+}
+
+/* =====================================================================
+   9. 자동 자막 (음성 인식) — Groq Whisper 프록시 + 무료 사용량 보호
+   ---------------------------------------------------------------------
+   · 키: 스크립트 속성 GROQ_API_KEY (console.groq.com 에서 발급). 코드·저장소에 적지 않는다.
+   · 한도(스크립트 속성으로 조정 가능, 없으면 기본값)
+       STT_PER_DAY     : 브라우저(사용자) 1곳당 하루 횟수 (기본 5)
+       STT_GLOBAL_DAY  : 사이트 전체 하루 횟수 (기본 300)
+       STT_GLOBAL_SEC  : 사이트 전체 하루 오디오 초 (기본 18000 = 5시간)
+   · 결제(멤버십)가 붙으면 여기서 등급별 한도만 바꾸면 된다.
+   ===================================================================== */
+var STT_MAX_SEC = 100;
+var STT_MODEL = 'whisper-large-v3-turbo';
+
+function sttLimits_() {
+  return {
+    perDay: toInt_(PROP.getProperty('STT_PER_DAY'), 5) || 5,
+    globalDay: toInt_(PROP.getProperty('STT_GLOBAL_DAY'), 300) || 300,
+    globalSec: Number(PROP.getProperty('STT_GLOBAL_SEC')) || 18000
+  };
+}
+
+function sttDayKey_() { return 'stt:' + Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyyMMdd'); }
+
+function sttLoad_() {
+  var raw = PROP.getProperty(sttDayKey_());
+  var st = null;
+  try { st = raw ? JSON.parse(raw) : null; } catch (e) { st = null; }
+  return st || { n: 0, sec: 0, u: {} };
+}
+
+function sttSave_(st) {
+  var key = sttDayKey_();
+  PROP.setProperty(key, JSON.stringify(st));
+  /* 지난 날짜 기록 정리 */
+  var all = PROP.getKeys();
+  for (var i = 0; i < all.length; i++) {
+    if (all[i].indexOf('stt:') === 0 && all[i] !== key) PROP.deleteProperty(all[i]);
+  }
+}
+
+function sttCid_(cid) {
+  var c = String(cid || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48);
+  if (c.length < 8) throw err_('BAD_INPUT', '사용자 식별값이 올바르지 않습니다.');
+  return c;
+}
+
+function sttQuota_(cid) {
+  var c = sttCid_(cid);
+  var lim = sttLimits_();
+  var st = sttLoad_();
+  var used = st.u[c] || 0;
+  var globalLeft = Math.max(0, lim.globalDay - st.n);
+  return {
+    ok: true,
+    enabled: !!PROP.getProperty('GROQ_API_KEY'),
+    perDay: lim.perDay,
+    used: used,
+    left: Math.max(0, Math.min(lim.perDay - used, globalLeft)),
+    maxSec: STT_MAX_SEC
+  };
+}
+
+function transcribe_(b) {
+  var key = PROP.getProperty('GROQ_API_KEY');
+  if (!key) throw err_('STT_OFF', '자동 자막 서버가 아직 설정되지 않았습니다.', '관리자가 GROQ_API_KEY 를 등록하면 사용할 수 있습니다.');
+  var cid = sttCid_(b.cid);
+  var sec = Number(b.sec) || 0;
+  if (!(sec > 0.3)) throw err_('BAD_INPUT', '오디오 길이가 올바르지 않습니다.');
+  if (sec > STT_MAX_SEC) throw err_('TOO_LONG', '자동 자막은 한 번에 ' + STT_MAX_SEC + '초까지 만들 수 있습니다.');
+  var audio = String(b.audio || '');
+  if (audio.length < 100) throw err_('BAD_INPUT', '오디오가 비어 있습니다.');
+  var mime = /^audio\/(flac|wav|x-wav|mpeg|mp4|ogg|webm)$/.test(String(b.mime || '')) ? String(b.mime) : 'audio/flac';
+  var ext = mime.split('/')[1].replace('x-', '').replace('mpeg', 'mp3').replace('mp4', 'm4a');
+
+  /* 한도 확인 + 선차감 (동시 요청 대비 잠금) */
+  var lim = sttLimits_();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  var st;
+  try {
+    st = sttLoad_();
+    var used = st.u[cid] || 0;
+    if (used >= lim.perDay) throw err_('QUOTA_USER', '오늘 무료 자동 자막 ' + lim.perDay + '회를 모두 썼습니다.', '내일 다시 이용해 주세요.');
+    if (st.n >= lim.globalDay || st.sec + sec > lim.globalSec) {
+      throw err_('QUOTA_GLOBAL', '오늘 사이트 전체 무료 자동 자막 한도가 찼습니다.', '내일 다시 이용해 주세요.');
+    }
+    st.u[cid] = used + 1;
+    st.n += 1;
+    st.sec = Math.round((st.sec + sec) * 10) / 10;
+    sttSave_(st);
+  } finally {
+    lock.releaseLock();
+  }
+
+  var refund = function () {
+    var l2 = LockService.getScriptLock();
+    try {
+      l2.waitLock(15000);
+      var s2 = sttLoad_();
+      s2.u[cid] = Math.max(0, (s2.u[cid] || 1) - 1);
+      s2.n = Math.max(0, s2.n - 1);
+      s2.sec = Math.max(0, Math.round((s2.sec - sec) * 10) / 10);
+      sttSave_(s2);
+    } catch (e) { /* 환급 실패는 무시 */ } finally { try { l2.releaseLock(); } catch (e2) {} }
+  };
+
+  var res;
+  try {
+    var blob = Utilities.newBlob(Utilities.base64Decode(audio), mime, 'audio.' + ext);
+    res = UrlFetchApp.fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'post',
+      headers: { Authorization: 'Bearer ' + key },
+      payload: {
+        file: blob,
+        model: STT_MODEL,
+        language: 'ko',
+        temperature: '0',
+        response_format: 'verbose_json',
+        'timestamp_granularities[]': 'word'
+      },
+      muteHttpExceptions: true
+    });
+  } catch (e) {
+    refund();
+    throw err_('STT_FAIL', '음성 인식 서버에 연결하지 못했습니다.', '잠시 후 다시 시도해 주세요.');
+  }
+
+  var code = res.getResponseCode();
+  if (code !== 200) {
+    refund();
+    if (code === 429) throw err_('STT_BUSY', '음성 인식 서버 무료 사용량이 잠시 찼습니다.', '1~2분 뒤 다시 시도해 주세요.');
+    throw err_('STT_FAIL', '음성 인식에 실패했습니다. (HTTP ' + code + ')', str_(res.getContentText(), 200));
+  }
+
+  var data = JSON.parse(res.getContentText());
+  var words = (data.words || []).map(function (w) {
+    return { w: String(w.word || '').trim(), s: Math.round(Number(w.start) * 1000) / 1000, e: Math.round(Number(w.end) * 1000) / 1000 };
+  }).filter(function (w) { return w.w; });
+
+  /* 단어 시각이 없으면 문장(segment) 시각을 글자 수로 나눠 만든다 */
+  if (!words.length && data.segments && data.segments.length) {
+    data.segments.forEach(function (sg) {
+      var parts = String(sg.text || '').trim().split(/\s+/).filter(String);
+      var total = 0;
+      parts.forEach(function (p) { total += p.length; });
+      var t = Number(sg.start) || 0, span = Math.max(0.1, (Number(sg.end) || t) - t);
+      parts.forEach(function (p) {
+        var d = span * p.length / Math.max(1, total);
+        words.push({ w: p, s: Math.round(t * 1000) / 1000, e: Math.round((t + d) * 1000) / 1000 });
+        t += d;
+      });
+    });
+  }
+
+  try {
+    saveLog_({ event: '자막인식', sessionId: cid, page: '편집 스튜디오', ref: sec.toFixed(1) + '초 · 단어 ' + words.length + '개' });
+  } catch (e) { /* 로그 실패는 무시 */ }
+
+  var after = sttQuota_(cid);
+  return { ok: true, text: str_(data.text, 5000), words: words.slice(0, 2000), left: after.left, perDay: after.perDay };
+}
+
+/* 자막 서버 점검 (편집기에서 실행) — 키 등록 여부와 오늘 사용량을 로그로 확인 */
+function sttStatus() {
+  var lim = sttLimits_();
+  var st = sttLoad_();
+  Logger.log('GROQ_API_KEY 등록: %s', PROP.getProperty('GROQ_API_KEY') ? '예' : '아니오');
+  Logger.log('오늘 사용: %s회 / %s초 (한도 %s회 · %s초 · 1인 %s회)', st.n, st.sec, lim.globalDay, lim.globalSec, lim.perDay);
 }
 
 /* 관리자 키 교체 (편집기에서 실행) — 기존 키는 즉시 무효가 된다.

@@ -7,7 +7,7 @@
 window.SD_CONFIG = {
   SERVICE_NAME: '쇼츠닥터',
   SERVICE_EN: 'ShortsDoctor',
-  VERSION: '5.0.1',
+  VERSION: '6.0.0',
 
   /* ------------------------------------------------------------------
      1) Google Apps Script 웹앱 URL
@@ -182,6 +182,18 @@ window.SD_CONFIG = {
       noto:       { label: 'Noto Sans KR', family: '"Noto Sans KR", "Pretendard", "Malgun Gothic", sans-serif', weight: '900' },
       black:      { label: '검은고딕', family: '"Black Han Sans", "Pretendard", sans-serif', weight: '400' },
       system:     { label: '시스템 고딕', family: '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif', weight: '800' }
+    },
+
+    /* ---- v6 자동 자막 (음성 인식 + 단어 강조) ----
+       음성 인식은 Apps Script 가 Groq Whisper 를 대신 호출합니다(키는 스크립트 속성 GROQ_API_KEY).
+       하루 무료 횟수는 Apps Script 속성 STT_PER_DAY / STT_GLOBAL_DAY 로 조정합니다. */
+    autoSub: {
+      fontPx: 90,             // 자막 글자 크기(1080 폭 기준, '글자 크기' 설정에 비례)
+      maxChars: 14,           // 한 화면 자막 최대 글자 수(공백 제외)
+      maxWords: 6,            // 한 화면 최대 단어 수
+      maxSpan: 3.2,           // 한 화면 최대 길이(초)
+      activeScale: 1.1,       // 지금 말하는 단어 확대 배율
+      pop: true               // 자막이 바뀔 때 톡 튀어나오는 효과
     },
 
     /* ---- v5 BGM: 직접 합성한 CC0 트랙 (assets/audio) ---- */
