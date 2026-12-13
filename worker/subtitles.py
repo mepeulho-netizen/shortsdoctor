@@ -243,7 +243,8 @@ def _ass_time(t):
     return "%d:%02d:%02d.%02d" % (h, m, s, cs)
 
 
-def _ass_color(hex_color):
+def _ass_color(hex_color, keep=False):
+    """#RRGGBB → ASS &H00BBGGRR&. keep=False 면 강조색으로 쓰기 어려운 흰색·검정을 노랑으로 바꾼다."""
     h = (hex_color or "#FFD400").lstrip("#")
     if len(h) == 3:
         h = "".join(c * 2 for c in h)
@@ -253,7 +254,7 @@ def _ass_color(hex_color):
         r, g, b = 255, 212, 0
     # 너무 밝거나 어두운 강조색은 흰 글자와 구분이 안 되므로 노랑으로
     lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    if lum > 215 or lum < 40:
+    if not keep and (lum > 215 or lum < 40):
         r, g, b = 255, 212, 0
     return "&H00%02X%02X%02X&" % (b, g, r)
 
@@ -277,13 +278,47 @@ def _split_lines(seg):
     return best_k
 
 
-def write_ass(path, words, W, H, accent="#FF2E5B", font="Pretendard ExtraBold", scale=1.0, pop=True):
+# 웹 편집기의 폰트 키 → ASS 폰트 이름, 굵게(-1) 여부 (worker/fonts 또는 윈도우 기본 폰트)
+FONT_MAP = {
+    "pretendard": ("Pretendard ExtraBold", 0),
+    "noto": ("Noto Sans KR Black", 0),
+    "black": ("Black Han Sans", 0),
+    "system": ("Malgun Gothic", -1),
+}
+SUB_POS = {"center": 0.5, "mid": 0.71, "low": 0.8}
+OUTLINE_W = [0.0, 0.11, 0.2, 0.3]
+
+
+def _lum(hexcolor):
+    h = (hexcolor or "#FFFFFF").lstrip("#")
+    if len(h) != 6:
+        return 1.0
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+
+
+def write_ass(path, words, W, H, accent="#FFD400", font="pretendard", scale=1.0, pop=True,
+              color="#FFFFFF", hi_mode="color", outline=2, pos="mid"):
+    """단어 강조 자막(.ass). 웹 편집기의 '③ 디자인' 설정과 같은 규칙으로 그린다."""
     k = W / 1080.0
+    scale = max(0.5, min(1.6, float(scale or 1.0)))
     fs = int(round(90 * k * scale))
-    outline = max(2, int(round(9 * k)))
+    try:
+        lvl = int(outline)
+    except (TypeError, ValueError):
+        lvl = 2
+    lvl = max(0, min(3, lvl))
+    # 캔버스의 lineWidth 는 글자 안팎 합계라 ASS 테두리(바깥쪽)는 절반
+    border = round(fs * OUTLINE_W[lvl] / 2.0, 1)
     shadow = max(1, int(round(3 * k)))
-    cy = int(round(H * 0.71))
-    hi = _ass_color(accent)
+    cy = int(round(H * SUB_POS.get(pos or "mid", 0.71)))
+    font_name, bold = FONT_MAP.get(str(font or "").lower(), (font or "Pretendard ExtraBold", 0))
+    base = _ass_color(color or "#FFFFFF", keep=True)
+    edge = "&H00FFFFFF&" if _lum(color) < 0.45 else "&H00000000&"
+    hi = _ass_color(accent or "#FFD400")
+    ink = "&H00261810&" if _lum(accent) > 0.62 else "&H00FFFFFF&"
+    mode = hi_mode if hi_mode in ("color", "box", "none") else "color"
+    box_bord = round(fs * 0.24, 1)
     head = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -296,8 +331,8 @@ def write_ass(path, words, W, H, accent="#FF2E5B", font="Pretendard ExtraBold", 
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: Word,%s,%d,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,%d,%d,5,40,40,0,1"
-        % (font, fs, outline, shadow),
+        "Style: Word,%s,%d,%s,%s,%s,&H96000000,%d,0,0,0,100,100,0,0,1,%s,%d,5,40,40,0,1"
+        % (font_name, fs, base, base, edge, bold, border, shadow),
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -321,13 +356,17 @@ def write_ass(path, words, W, H, accent="#FF2E5B", font="Pretendard ExtraBold", 
                 elif j:
                     parts.append(" ")
                 t = _esc(x["w"])
-                if j == wi and pop and wi == 0:
-                    # pop 애니메이션이 줄 전체에 걸리도록 첫 단어는 색만 바꾼다
-                    parts.append("{\\c%s}%s{\\c&H00FFFFFF&}" % (hi, t))
-                elif j == wi:
-                    parts.append("{\\c%s\\fscx110\\fscy110}%s{\\c&H00FFFFFF&\\fscx100\\fscy100}" % (hi, t))
-                else:
+                if j != wi or mode == "none":
                     parts.append(t)
+                elif mode == "box":
+                    # 형광 박스: 강조색 두꺼운 테두리로 단어 뒤를 칠하고 글자는 대비색
+                    parts.append("{\\3c%s\\bord%s\\shad0\\c%s}%s{\\3c%s\\bord%s\\shad%d\\c%s}"
+                                 % (hi, box_bord, ink, t, edge, border, shadow, base))
+                elif pop and wi == 0:
+                    # pop 애니메이션이 줄 전체에 걸리도록 첫 단어는 색만 바꾼다
+                    parts.append("{\\c%s}%s{\\c%s}" % (hi, t, base))
+                else:
+                    parts.append("{\\c%s\\fscx110\\fscy110}%s{\\c%s\\fscx100\\fscy100}" % (hi, t, base))
             lead = "{\\pos(%d,%d)}" % (W // 2, cy)
             if pop and wi == 0:
                 lead = ("{\\pos(%d,%d)\\fscx84\\fscy84\\t(0,70,\\fscx106\\fscy106)\\t(70,130,\\fscx100\\fscy100)}"

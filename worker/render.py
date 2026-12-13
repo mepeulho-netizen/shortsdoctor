@@ -332,8 +332,36 @@ def run_job(job, cfg, root, uploads_dir, set_progress, log, is_cancelled):
     if spec.get("jumpCut") and len(pieces) == 1 and pieces[0]["type"] == "video" and pieces[0]["hasAudio"]:
         set_progress(4, "무음 구간 분석 중…")
         p0 = pieces[0]
-        keeps, removed = detect_keeps(ff, p0["path"], p0["s"], p0["e"],
-                                      min_sil=float((spec.get("silence") or {}).get("minSilence") or 0.35), log=log)
+        min_sil = float((spec.get("silence") or {}).get("minSilence") or 0.35)
+        keeps, removed = detect_keeps(ff, p0["path"], p0["s"], p0["e"], min_sil=min_sil, log=log)
+        # 완성 길이 목표: 짧으면 끝을 늘려 다시 분석, 길면 말이 멈춘 지점에서 자른다.
+        # (반복·NG 삭제로 조금 더 짧아질 수 있어 목표의 10% 여유를 더 잡는다)
+        target = float(spec.get("targetSec") or 0)
+        src_dur = float((info_cache.get(p0["path"]) or {}).get("duration") or 0)
+        tempo = float(spec.get("tempo") or 1.0)
+        if target > 0:
+            want = target * 1.1 if spec.get("dedupe", True) else target
+            end = p0["e"]
+            for _ in range(3):
+                kept = sum(k["e"] - k["s"] for k in keeps)
+                if kept / tempo >= want * 0.95 or not src_dur or end >= src_dur - 0.2:
+                    break
+                ratio = max(0.35, kept / max(0.5, end - p0["s"]))
+                end = min(src_dur, end + (want - kept / tempo) * tempo / ratio * 1.08 + 1.5)
+                set_progress(4, "목표 %d초에 맞춰 구간 늘리는 중…" % int(target))
+                keeps, removed = detect_keeps(ff, p0["path"], p0["s"], end, min_sil=min_sil, log=log)
+            limit = want * tempo
+            acc, cut = 0.0, []
+            for k in keeps:
+                ln = k["e"] - k["s"]
+                if cut and acc + ln > limit + 1.2:
+                    break
+                cut.append(k)
+                acc += ln
+            if cut:
+                keeps = cut
+                removed = max(0.0, (keeps[-1]["e"] - p0["s"]) - acc)
+            log("목표 %d초 → 원본 %.1f~%.1f초, 남길 말 %.1f초" % (int(target), p0["s"], keeps[-1]["e"], acc))
         pieces = [dict(p0, s=k["s"], e=k["e"]) for k in keeps]
     check()
 
@@ -415,9 +443,11 @@ def run_job(job, cfg, root, uploads_dir, set_progress, log, is_cancelled):
         job["words"] = words
         if words and sub.get("on", True):
             ass = os.path.join(jdir, "subs.ass")
-            nseg = subtitles.write_ass(ass, words, W, H, accent=sub.get("accent") or "#FF2E5B",
-                                       font=sub.get("font") or "Pretendard ExtraBold",
-                                       scale=float(sub.get("scale") or 1.0), pop=sub.get("pop", True))
+            nseg = subtitles.write_ass(ass, words, W, H, accent=sub.get("accent") or "#FFD400",
+                                       font=sub.get("font") or "pretendard",
+                                       scale=float(sub.get("scale") or 1.0), pop=sub.get("pop", True),
+                                       color=sub.get("color") or "#FFFFFF", hi_mode=sub.get("hiMode") or "color",
+                                       outline=sub.get("outline", 2), pos=sub.get("pos") or "mid")
             log("자막 %d줄" % nseg)
             job["subLines"] = nseg
         set_progress(75, "자막 완성")

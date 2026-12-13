@@ -155,6 +155,7 @@
       bgmVolume: tier === 2 ? 0.22 : 0.25,
       estCutsPerMin: tier === 2 ? 26 : tier === 1 ? 18 : 12,
       durationSec: d,
+      title: title,
       source: 'meta'
     };
     p.why = [];
@@ -242,13 +243,32 @@
     var silenceRatio = nb ? silent / nb : 0;
     var brightness = mean(Array.prototype.slice.call(zcr));
 
+    /* 리포트 차트용: 파형 에너지를 240칸으로 줄이고, 칸마다 무음 여부를 기록 */
+    var BUCKETS = 240;
+    var env = [], sil = [];
+    var per = Math.max(1, Math.floor(nb / BUCKETS));
+    for (i = 0; i < nb; i += per) {
+      var mx = 0, sc = 0, cnt = 0;
+      for (j = i; j < Math.min(nb, i + per); j++) {
+        if (rms[j] > mx) mx = rms[j];
+        if (rms[j] < thr) sc++;
+        cnt++;
+      }
+      env.push(loud > 0 ? Math.min(1, mx / loud) : 0);
+      sil.push(cnt ? sc / cnt > 0.6 : false);
+    }
+
     return {
       duration: dur,
       cutPerMin: dur > 0 ? clean.length / (dur / 60) : 0,
       medianShot: medGap,
       silenceRatio: silenceRatio,
       brightness: brightness,
-      loudness: loud
+      loudness: loud,
+      frames: nb,
+      onsets: clean,
+      env: env,
+      sil: sil
     };
   }
 
@@ -268,17 +288,21 @@
       bgmVolume: tier === 2 ? 0.2 : 0.26,
       estCutsPerMin: perMin,
       durationSec: a.duration,
-      source: 'audio'
+      silenceRatio: a.silenceRatio,
+      medianShot: a.medianShot,
+      source: 'audio',
+      audio: a
     };
     p.why = [
       '오디오 온셋 <b>분당 ' + Math.round(perMin) + '회</b> (평균 컷 간격 ' + round1(a.medianShot || 0) + '초)',
-      '무음 비율 <b>' + Math.round(a.silenceRatio * 100) + '%</b> → 점프컷 임계값 ' + p.jumpSilence + '초',
-      '고역 성분 ' + Math.round(a.brightness * 100) + '% → BGM 무드 <b>' + bgmName(p.bgm) + '</b>'
+      '무음 비율 <b>' + Math.round(a.silenceRatio * 100) + '%</b> → 점프컷 기준 ' + p.jumpSilence + '초',
+      '고역 성분 ' + Math.round(a.brightness * 100) + '% → BGM 에너지 판단에 반영'
     ];
     return p;
   }
 
   function bgmName(key) {
+    if (root.SD_BGM && root.SD_BGM.byKey(key)) return root.SD_BGM.byKey(key).name;
     var hit = BGM_TRACKS.filter(function (t) { return t.key === key; })[0];
     return hit ? hit.name : key;
   }
@@ -305,6 +329,10 @@
       source: audioOnes.length ? 'audio' : 'meta',
       refs: list.length,
       audioRefs: audioOnes.length,
+      items: list.map(function (p, i) {
+        return { no: i + 1, source: p.source, dur: p.durationSec || 0, cpm: p.estCutsPerMin || 0, tier: p.tier, title: p.title || '' };
+      }),
+      audio: audioOnes.length ? audioOnes[0].audio : null,
       why: []
     };
     out.tempo = Math.round(out.tempo * 100) / 100;
@@ -326,34 +354,160 @@
   /* ------------------------------------------------------------------ */
   /* 5. 렌더                                                            */
   /* ------------------------------------------------------------------ */
+  /* 리포트 점수(0~100): 실제 계산값(분당 컷·줌·무음 기준·자막·BGM 에너지)을 눈금으로 옮긴 것 */
+  function scores(p) {
+    var cpm = p.estCutsPerMin || 0;
+    var styleW = { outline: 35, box: 55, twoline: 70, highlighter: 88 }[p.subtitleStyle] || 50;
+    var energy = cpm >= 22 ? 4.5 : cpm >= 13 ? 3.5 : 2.2;
+    return {
+      tempo: clamp(Math.round((cpm - 6) / 24 * 100), 5, 99),
+      zoom: clamp(Math.round(((p.zoomLevel - 1) / 0.08) * 60 + ((4.5 - p.zoomEvery) / 3) * 40), 5, 99),
+      cut: clamp(Math.round((0.5 - p.jumpSilence) / 0.28 * 100), 5, 99),
+      sub: clamp(Math.round(styleW * (p.subtitleSize || 1)), 5, 99),
+      bgm: clamp(Math.round(energy * 20), 5, 99),
+      energy: energy
+    };
+  }
+  function tempoWord(v) { return v >= 75 ? '매우 빠름' : v >= 55 ? '빠름' : v >= 35 ? '보통' : '여유'; }
+  function confidence(p) {
+    if (p.audioRefs) return { cls: 'hi', label: '신뢰도 높음', why: 'MP4 파형을 직접 측정' };
+    if (p.refs >= 3) return { cls: 'mid', label: '신뢰도 보통', why: '링크 ' + p.refs + '개 교차 추정' };
+    return { cls: 'lo', label: '신뢰도 참고용', why: '링크 ' + p.refs + '개 추정 · MP4를 넣으면 정확해집니다' };
+  }
+
   function profileHtml(p) {
     var styleName = { outline: '깔끔 외곽선', box: '반투명 검정 박스', highlighter: '형광 강조 박스', twoline: '2줄 하이라이트' }[p.subtitleStyle] || p.subtitleStyle;
     var fontName = ((ECFG.fonts || {})[p.subtitleFont] || {}).label || p.subtitleFont;
+    var sc = scores(p);
+    var cf = confidence(p);
+    var shot = p.estCutsPerMin > 0 ? 60 / p.estCutsPerMin : 0;
     var srcLabel = p.source === 'audio'
       ? 'MP4 오디오 파형 분석 ' + p.audioRefs + '건' + (p.refs > p.audioRefs ? ' + 링크 ' + (p.refs - p.audioRefs) + '건' : '')
       : '유튜브 링크 ' + p.refs + '건의 길이·제목·반응 기반 추정';
+    var bar = function (label, v, note) {
+      return '<div class="st-dna-row"><span>' + label + '</span><div class="st-dna-bar"><i style="width:' + v + '%"></i></div><b>' + v + '</b>' +
+        (note ? '<em>' + note + '</em>' : '') + '</div>';
+    };
+    var bgmRecs = (p.bgmRecs || []).map(function (r, i) {
+      return '<span class="st-bgm-chip' + (i === 0 ? ' top' : '') + '">' + (i === 0 ? '1순위 · ' : '') + esc(r.track.name) +
+        ' <i>' + esc(root.SD_BGM ? root.SD_BGM.genreLabel(r.track.genre) : '') + ' · ' + r.track.bpm + ' BPM</i></span>';
+    }).join('');
+    var refsHtml = (p.items || []).map(function (it) {
+      var w = clamp(Math.round(it.cpm / 32 * 100), 4, 100);
+      return '<div class="st-ref"><span>레퍼런스 ' + it.no + (it.source === 'audio' ? ' <i class="st-tag-hi">MP4 측정</i>' : ' <i>링크 추정</i>') + '</span>' +
+        '<div class="st-ref-bar"><i style="width:' + w + '%"></i></div>' +
+        '<b>분당 ' + Math.round(it.cpm) + '컷</b><em>' + (it.dur ? round1(it.dur) + '초' : '길이 미확인') + '</em></div>';
+    }).join('');
+
     return '' +
-      '<div class="st-profile">' +
-        '<div class="st-profile-head">' +
-          '<span class="st-profile-no">스타일 프로파일 #' + p.no + '</span>' +
-          '<h4>이런 리듬으로 편집합니다</h4>' +
+      '<div class="st-profile st-report">' +
+        '<div class="st-report-head">' +
+          '<div><span class="st-profile-no">스타일 프로파일 #' + p.no + '</span>' +
+          '<h4>편집 리듬 분석 리포트</h4></div>' +
+          '<span class="st-conf ' + cf.cls + '" title="' + esc(cf.why) + '">' + cf.label + '<i>' + esc(cf.why) + '</i></span>' +
         '</div>' +
+
+        '<div class="st-kpis">' +
+          '<div class="st-kpi"><span>편집 템포</span><b>' + sc.tempo + '<small>/100</small></b><em>' + tempoWord(sc.tempo) + '</em></div>' +
+          '<div class="st-kpi"><span>분당 컷</span><b>' + Math.round(p.estCutsPerMin) + '<small>컷</small></b><em>평균 ' + round1(shot) + '초마다 전환</em></div>' +
+          '<div class="st-kpi"><span>무음 컷 기준</span><b>' + p.jumpSilence.toFixed(2) + '<small>초</small></b><em>이보다 긴 침묵은 삭제</em></div>' +
+          '<div class="st-kpi"><span>재생 배속</span><b>' + p.tempo.toFixed(2) + '<small>x</small></b><em>' + (p.durationSec ? '레퍼런스 평균 ' + Math.round(p.durationSec) + '초' : '') + '</em></div>' +
+        '</div>' +
+
+        (p.audio
+          ? '<div class="st-chart"><div class="st-chart-head"><b>오디오 리듬 지도</b><span><i class="lg-on"></i>컷 후보(온셋) ' + (p.audio.onsets || []).length + '개 <i class="lg-sil"></i>무음 구간</span></div>' +
+            '<canvas id="stChart" width="720" height="150" aria-label="오디오 에너지와 컷 위치 차트"></canvas>' +
+            '<p class="st-chart-foot">' + round1(p.audio.duration) + '초 오디오를 20ms 단위 ' + (p.audio.frames || 0).toLocaleString('ko-KR') + '프레임으로 쪼개 에너지를 측정했습니다.</p></div>'
+          : '<div class="st-chart"><div class="st-chart-head"><b>예상 컷 타이밍 (30초 기준)</b><span>평균 컷 간격 ' + round1(shot) + '초</span></div>' +
+            '<canvas id="stChart" width="720" height="110" aria-label="예상 컷 타이밍"></canvas>' +
+            '<p class="st-chart-foot">링크 분석은 실제 컷 위치가 아니라 평균 간격으로 그린 <b>예상도</b>입니다.</p></div>') +
+
+        '<div class="st-two">' +
+          '<div class="st-dna"><b class="st-sub">스타일 DNA</b>' +
+            bar('컷 템포', sc.tempo) + bar('줌 강도', sc.zoom) + bar('무음 컷', sc.cut) + bar('자막 강도', sc.sub) + bar('BGM 에너지', sc.bgm) +
+          '</div>' +
+          '<div class="st-refs"><b class="st-sub">레퍼런스별 비교</b>' + refsHtml + '</div>' +
+        '</div>' +
+
         '<div class="st-params">' +
-          '<div class="st-param"><span>컷 전환 템포</span><b>분당 약 ' + Math.round(p.estCutsPerMin) + '컷</b></div>' +
-          '<div class="st-param"><span>무음 점프컷 임계값</span><b>' + p.jumpSilence.toFixed(2) + '초</b></div>' +
           '<div class="st-param"><span>펀치 줌</span><b>' + p.zoomEvery.toFixed(1) + '초마다 ×' + p.zoomLevel.toFixed(2) + '</b></div>' +
-          '<div class="st-param"><span>재생 배속</span><b>' + p.tempo.toFixed(2) + 'x</b></div>' +
-          '<div class="st-param"><span>자막 스타일</span><b>' + esc(fontName) + ' · ' + esc(styleName) + '</b></div>' +
-          '<div class="st-param"><span>BGM</span><b>' + esc(bgmName(p.bgm)) + ' · ' + Math.round(p.bgmVolume * 100) + '%</b></div>' +
+          '<div class="st-param"><span>자막</span><b>' + esc(fontName) + ' · ' + esc(styleName) + '</b></div>' +
+          '<div class="st-param"><span>BGM 볼륨</span><b>' + Math.round(p.bgmVolume * 100) + '%</b></div>' +
         '</div>' +
-        (p.why.length ? '<p class="st-why"><b>왜 이렇게 뽑았나</b> · ' + p.why.join(' · ') + '</p>' : '') +
+        (bgmRecs ? '<div class="st-bgm"><b class="st-sub">이 리듬에 맞는 BGM</b><div>' + bgmRecs + '</div></div>' : '') +
+        (p.why.length ? '<ul class="st-why-list">' + p.why.map(function (w) { return '<li>' + w + '</li>'; }).join('') + '</ul>' : '') +
         '<p class="st-src">근거: ' + esc(srcLabel) + ' · 채널명·계정·원본 링크는 저장하지 않습니다</p>' +
         '<div class="st-apply">' +
-          '<button type="button" class="btn btn-primary sm" data-st-apply="1">이 편집 스타일 자동편집에 적용</button>' +
-          '<span class="st-applied hidden" id="stApplied">적용됨 — 아래 자막·BGM·점프컷·배속을 확인하세요</span>' +
+          '<button type="button" class="btn btn-primary sm" data-st-apply="1">이 편집 스타일 내 영상에 적용</button>' +
+          '<span class="st-applied hidden" id="stApplied">적용됨 — 아래 자막·BGM·점프컷·배속에 반영했습니다</span>' +
         '</div>' +
       '</div>';
   }
+
+  function drawChart(p) {
+    var cv = $('stChart');
+    if (!cv || !cv.getContext) return;
+    var c = cv.getContext('2d');
+    var W = cv.width, H = cv.height;
+    c.clearRect(0, 0, W, H);
+    var padB = 18, top = 10, ih = H - padB - top;
+    if (p.audio && p.audio.env && p.audio.env.length) {
+      var a = p.audio, n = a.env.length, bw = W / n;
+      for (var i = 0; i < n; i++) {
+        if (a.sil[i]) { c.fillStyle = 'rgba(148,163,184,0.18)'; c.fillRect(i * bw, top, Math.ceil(bw), ih); }
+      }
+      c.fillStyle = '#1E293B';
+      for (i = 0; i < n; i++) {
+        var h = Math.max(1, a.env[i] * ih * 0.92);
+        c.fillStyle = a.sil[i] ? '#CBD5E1' : '#334155';
+        c.fillRect(i * bw + 0.5, top + ih - h, Math.max(1, bw - 1), h);
+      }
+      c.fillStyle = '#FF2E5B';
+      (a.onsets || []).forEach(function (t) {
+        var x = t / Math.max(0.1, a.duration) * W;
+        c.fillRect(x - 1, top - 6, 2, 10);
+      });
+      axis(c, W, H, a.duration);
+    } else {
+      var shot = p.estCutsPerMin > 0 ? 60 / p.estCutsPerMin : 3;
+      var D = 30;
+      c.fillStyle = '#F1F5F9';
+      c.fillRect(0, top + 14, W, ih - 28);
+      var k = 0;
+      for (var t = 0; t < D; t += shot) {
+        var x0 = t / D * W, x1 = Math.min(W, (t + shot) / D * W);
+        c.fillStyle = k % 2 ? '#E2E8F0' : '#CBD5E1';
+        c.fillRect(x0, top + 14, x1 - x0, ih - 28);
+        c.fillStyle = '#FF2E5B';
+        c.fillRect(x0 - 1, top + 6, 2, ih - 12);
+        k++;
+      }
+      axis(c, W, H, D);
+    }
+  }
+  function axis(c, W, H, D) {
+    c.fillStyle = '#94A3B8';
+    c.font = '600 11px Pretendard, sans-serif';
+    c.textAlign = 'center';
+    var step = D > 40 ? 10 : 5;
+    for (var t = 0; t <= D + 0.01; t += step) {
+      var x = Math.min(W - 12, Math.max(12, t / D * W));
+      c.fillText(Math.round(t) + '초', x, H - 4);
+    }
+  }
+
+  /* ---------------- 분석 진행 단계 (실제로 끝난 작업만 체크) ---------------- */
+  var pipe = [];
+  function pipeHtml() {
+    return '<div class="st-pipe">' + pipe.map(function (s) {
+      return '<div class="st-pstep ' + s.st + '"><i></i><div><b>' + esc(s.label) + '</b>' + (s.note ? '<span>' + s.note + '</span>' : '') + '</div></div>';
+    }).join('') + '</div>';
+  }
+  function setStep(key, st, note) {
+    pipe.forEach(function (s) { if (s.key === key) { s.st = st; if (note != null) s.note = note; } });
+    renderMsg(pipeHtml());
+  }
+  function wait(ms) { return new Promise(function (r) { root.setTimeout(r, ms); }); }
 
   /* ------------------------------------------------------------------ */
   /* 6. 실행                                                            */
@@ -394,49 +548,106 @@
       return;
     }
     setBusy(true);
-    renderMsg('<div class="st-loading-row"><span class="spinner sm"></span> 레퍼런스 ' +
-      (ids.ids.length + (state.file ? 1 : 0)) + '건을 분석하고 있습니다… (길이·제목·오디오 리듬)</div>');
+    state.fileError = '';
+    var nLinks = ids.ids.length;
+    pipe = [];
+    if (nLinks) {
+      pipe.push({ key: 'meta', label: '링크 ' + nLinks + '개 영상 정보 읽기', note: '길이 · 제목 패턴', st: 'run' });
+      pipe.push({ key: 'react', label: '댓글 반응 수집', note: '시청자 반응 강도', st: 'run' });
+    }
+    if (state.file) {
+      pipe.push({ key: 'decode', label: 'MP4 오디오 디코딩', note: '브라우저 안에서만 처리', st: 'run' });
+      pipe.push({ key: 'wave', label: '20ms 단위 파형 에너지 측정', note: '', st: 'wait' });
+      pipe.push({ key: 'onset', label: '컷 후보(온셋)·무음 구간 검출', note: '', st: 'wait' });
+    }
+    pipe.push({ key: 'merge', label: '편집 리듬 → 스타일 프로파일 합성', note: '', st: 'wait' });
+    pipe.push({ key: 'bgm', label: 'BGM ' + (root.SD_BGM ? root.SD_BGM.count() + '곡' : '') + ' 중 리듬에 맞는 곡 찾기', note: '', st: 'wait' });
+    renderMsg(pipeHtml());
 
+    var metaDone = 0, metaOk = 0, reactSum = 0, durSum = 0;
     var jobs = ids.ids.map(function (id) {
       return metaFor(id).then(function (m) {
-        if (!m) return null;
+        metaDone++;
+        if (!m) { if (metaDone === nLinks) setStep('meta', metaOk ? 'done' : 'fail', metaOk + '/' + nLinks + '개 확인'); return null; }
+        metaOk++;
+        durSum += m.durationSec || 0;
+        if (metaDone === nLinks) setStep('meta', 'done', metaOk + '/' + nLinks + '개 확인 · 평균 ' + round1(durSum / Math.max(1, metaOk)) + '초');
         return root.SD_API.comments(id).then(function (c) {
           m.commentsTotal = (c && c.total) || 0;
         }, function () { m.commentsTotal = 0; }).then(function () {
+          reactSum += m.commentsTotal;
           return paramsFromMeta(m);
         });
-      }, function () { return null; });
+      }, function () { metaDone++; return null; });
+    });
+    var linksDone = Promise.all(jobs).then(function (r) {
+      if (nLinks) setStep('react', 'done', reactSum ? '댓글 ' + reactSum.toLocaleString('ko-KR') + '개 반응 반영' : '공개 댓글 없음 · 길이·제목으로 판단');
+      return r;
     });
 
+    var fileJob = Promise.resolve(null);
     if (state.file) {
-      jobs.push(decodeAudio(state.file).then(function (pcm) {
-        var a = analyzeAudio(pcm);
-        state.fileMeta = a;
-        return paramsFromAudio(a);
+      fileJob = decodeAudio(state.file).then(function (pcm) {
+        setStep('decode', 'done', round1(pcm.duration) + '초 · ' + Math.round(pcm.rate / 1000) + 'kHz 모노');
+        setStep('wave', 'run');
+        return wait(250).then(function () {
+          var a = analyzeAudio(pcm);
+          state.fileMeta = a;
+          setStep('wave', 'done', a.frames.toLocaleString('ko-KR') + '프레임 측정');
+          setStep('onset', 'run');
+          return wait(250).then(function () {
+            setStep('onset', 'done', '컷 후보 ' + a.onsets.length + '개 · 무음 ' + Math.round(a.silenceRatio * 100) + '%');
+            return paramsFromAudio(a);
+          });
+        });
       }).catch(function (e) {
         state.fileError = e.message || 'MP4 분석 실패';
+        setStep('decode', 'fail', state.fileError);
+        setStep('wave', 'fail', '');
+        setStep('onset', 'fail', '');
         return null;
-      }));
+      });
     }
 
-    Promise.all(jobs).then(function (list) {
-      setBusy(false);
+    Promise.all([linksDone, fileJob]).then(function (res) {
+      var list = (res[0] || []).concat(res[1] ? [res[1]] : []);
       var ok = list.filter(Boolean);
       if (!ok.length) {
-        renderMsg('<p class="st-err">레퍼런스를 분석하지 못했습니다. ' +
+        setBusy(false);
+        renderMsg(pipeHtml() + '<p class="st-err">레퍼런스를 분석하지 못했습니다. ' +
           (state.fileError ? esc(state.fileError) + ' ' : '') +
           '링크를 확인하거나 MP4 파일로 다시 시도해 주세요.</p>');
         return;
       }
-      var merged = merge(ok);
-      state.seq += 1;
-      merged.no = state.seq;
-      state.profile = merged;
-      renderMsg(profileHtml(merged) +
-        (state.fileError ? '<p class="st-err">MP4 오디오는 읽지 못해 링크 추정만 사용했습니다. (' + esc(state.fileError) + ')</p>' : '') +
-        (ok.length < ids.ids.length ? '<p class="st-src">' + (ids.ids.length - ok.length) + '개 링크는 길이를 확인하지 못해 제외했습니다.</p>' : ''));
-      var btn = box.querySelector('[data-st-apply]');
-      if (btn) btn.addEventListener('click', function () { apply(); });
+      setStep('merge', 'run');
+      return wait(300).then(function () {
+        var merged = merge(ok);
+        state.seq += 1;
+        merged.no = state.seq;
+        var sc = scores(merged);
+        setStep('merge', 'done', '템포 지수 ' + sc.tempo + ' · 분당 ' + Math.round(merged.estCutsPerMin) + '컷');
+        setStep('bgm', 'run');
+        return wait(250).then(function () {
+          if (root.SD_BGM) {
+            var text = (merged.items || []).map(function (it) { return it.title; }).join(' ');
+            merged.bgmRecs = root.SD_BGM.recommend({ text: text, energy: sc.energy }, 3);
+            merged.bgmKey = merged.bgmRecs[0] ? merged.bgmRecs[0].track.key : merged.bgm;
+          }
+          setStep('bgm', 'done', merged.bgmRecs && merged.bgmRecs[0] ? '1순위 ‘' + merged.bgmRecs[0].track.name + '’' : '');
+          state.profile = merged;
+          setBusy(false);
+          renderMsg('<details class="st-pipe-done"><summary>분석 과정 ' + pipe.length + '단계 완료 · 자세히</summary>' + pipeHtml() + '</details>' +
+            profileHtml(merged) +
+            (state.fileError ? '<p class="st-err">MP4 오디오는 읽지 못해 링크 추정만 사용했습니다. (' + esc(state.fileError) + ')</p>' : '') +
+            (ok.length < nLinks + (state.file && !state.fileError ? 1 : 0) ? '<p class="st-src">일부 링크는 길이를 확인하지 못해 제외했습니다.</p>' : ''));
+          drawChart(merged);
+          var btn = box.querySelector('[data-st-apply]');
+          if (btn) btn.addEventListener('click', function () { apply(); });
+        });
+      });
+    }).catch(function (e) {
+      setBusy(false);
+      renderMsg('<p class="st-err">분석 중 문제가 생겼습니다: ' + esc((e && e.message) || e) + '</p>');
     });
   }
 

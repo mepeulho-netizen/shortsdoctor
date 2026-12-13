@@ -129,7 +129,9 @@
     var W = 1080, H = 1920;
     var fps = Number(seg('edPcwFps')) || 30;
     var trans = seg('edPcwTrans') || 'none';
-    var subsOn = !!($('edPcwSubs') && $('edPcwSubs').checked);
+    /* 자동 자막은 '말하는 대로 자동' 방식일 때만 PC 에서 다시 받아써서 입힌다 */
+    var subsOn = !!($('edPcwSubs') && $('edPcwSubs').checked) && (!E.subMode || E.subMode() === 'auto');
+    var sty = E.subStyle ? E.subStyle() : null;
     var dedupeOn = !$('edPcwDedupe') || !!$('edPcwDedupe').checked;
     try {
       var t0 = Date.now();
@@ -169,7 +171,11 @@
         tempo: s.tempo,
         kenBurns: { on: !!s.dynZoom, level: (s.tune && s.tune.zoomLevel) || 1.06, every: (s.tune && s.tune.zoomEvery) || 4 },
         transition: { type: trans, dur: 0.25 },
-        subtitles: { on: subsOn, accent: s.accent, scale: (Number(s.titlePx) || 92) / 92, pop: true },
+        subtitles: sty ? {
+          on: subsOn, accent: sty.hi, scale: sty.scale, pop: true,
+          font: sty.fontKey, color: sty.color, hiMode: sty.hiMode, outline: sty.outline, pos: sty.pos
+        } : { on: subsOn, accent: s.accent, scale: 1, pop: true },
+        targetSec: E.targetSec ? E.targetSec() : 0,
         bgm: bgm,
         overlayKey: 'ov-' + tag + '.png',
         barKey: barKey,

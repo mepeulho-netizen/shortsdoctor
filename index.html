@@ -19,6 +19,7 @@
 <link rel="stylesheet" href="assets/css/v4.css?v=5.0.0">
 <link rel="stylesheet" href="assets/css/v5.css?v=5.0.0">
 <link rel="stylesheet" href="assets/css/v6.css?v=6.1.0">
+<link rel="stylesheet" href="assets/css/v7.css?v=7.0.0">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -281,27 +282,28 @@
             <div class="ed-prefill" id="edPrefill"></div>
           </div>
 
+        </div>
+
+        <!-- 우: 설정 -->
+        <div class="ed-controls">
           <div class="ed-card ed-card-style" id="edStyleCard">
-            <h3>레퍼런스 쇼츠 스타일 학습 <span class="ed-free">익명 처리</span></h3>
-            <p class="ed-hint">좋아하는 인기 쇼츠 링크를 1~5개 붙여넣으면 <b>컷 템포 · 줌 · 배속 · 자막 · BGM 무드</b>를 뽑아 <b>스타일 프로파일</b>로 만들어 드립니다. 원본 채널명·계정·URL은 결과에 표시하지 않습니다.</p>
+            <h3><span class="ed-step st-step">★</span>레퍼런스 쇼츠 스타일 학습 <span class="ed-free">AI 편집 리듬 분석 · 익명</span></h3>
+            <p class="ed-hint">잘 나가는 쇼츠 링크 1~5개(또는 MP4)를 넣으면 <b>컷 템포 · 무음 컷 · 줌 · 배속 · 자막 · BGM</b>을 분석해 <b>내 편집 설정으로 바로 옮겨 드립니다.</b> 채널명·계정·URL은 저장하거나 표시하지 않습니다.</p>
             <label class="sr-only" for="stUrls">레퍼런스 쇼츠 링크</label>
             <textarea id="stUrls" rows="3" spellcheck="false" placeholder="유튜브 쇼츠 링크를 한 줄에 하나씩 (최대 5개)&#10;https://youtube.com/shorts/…&#10;https://youtube.com/shorts/…"></textarea>
             <div class="st-file">
               <button type="button" class="ed-mini" id="stFilePick">레퍼런스 MP4 올리기</button>
               <input type="file" id="stFile" accept="video/mp4,video/quicktime,video/webm,video/*" style="display:none">
-              <span id="stFileMeta">MP4를 올리면 오디오 에너지로 <b>실제 컷 템포</b>를 계산합니다 (가장 정확)</span>
+              <span id="stFileMeta">MP4를 올리면 오디오 파형으로 <b>실제 컷 템포</b>를 계산합니다 (가장 정확)</span>
             </div>
             <div class="st-actions">
               <button type="button" class="btn btn-primary sm" id="stAnalyze">스타일 분석하기</button>
               <button type="button" class="btn btn-ghost sm" id="stClear">입력 지우기</button>
             </div>
-            <p class="st-honest">링크만 분석할 때는 유튜브가 제공하는 <b>길이·제목·댓글 반응</b>과 편집 리듬 프리셋을 매칭한 <b>추정치</b>입니다. 프레임 단위 컷 길이를 정확히 뜯으려면 레퍼런스 MP4를 함께 올려 주세요.</p>
             <div id="stResult" class="st-result"></div>
+            <p class="st-honest">링크만 넣으면 유튜브가 공개하는 <b>길이·제목·댓글 반응</b>으로 리듬을 <b>추정</b>합니다. 컷 하나하나를 실제로 재려면 레퍼런스 MP4를 함께 올려 주세요(브라우저 안에서만 분석).</p>
           </div>
-        </div>
 
-        <!-- 우: 설정 -->
-        <div class="ed-controls">
           <div class="ed-card ed-card-timeline">
             <h3><span class="ed-step">2</span>멀티컷 타임라인 <span class="ed-free">비선형</span></h3>
             <p class="ed-hint">조각을 원하는 순서로 이어 붙입니다. <b>결론/후킹을 맨 앞에</b> 꽂고, 드래그(또는 ↑↓)로 순서를 바꾸고, 초 단위로 다듬으세요. 비어 있으면 아래 <b>시작~끝 한 컷</b>으로 만듭니다.</p>
@@ -323,6 +325,16 @@
                 </div>
               </div>
             </div>
+            <div class="ed-target" id="edTarget">
+              <div class="ed-target-head"><b>완성 길이 목표</b><span>쇼츠는 40~60초가 가장 무난합니다</span></div>
+              <div class="ed-seg ed-seg-tight" id="edTargetSeg">
+                <button type="button" data-target="40"><b>40초</b></button>
+                <button type="button" data-target="50" class="on"><b>50초</b></button>
+                <button type="button" data-target="60"><b>60초</b></button>
+                <button type="button" data-target="0"><b>구간 그대로</b></button>
+              </div>
+              <p class="ed-target-note" id="edTargetNote"></p>
+            </div>
             <div class="ed-tl-tools">
               <button type="button" class="ed-mini strong" id="edTlAdd"><svg width="12" height="12" aria-hidden="true"><use href="#i-plus"/></svg> 시작~끝 조각 추가</button>
               <button type="button" class="ed-mini" id="edTlAuto">무음 기준 자동 조각</button>
@@ -342,41 +354,92 @@
           </div>
 
           <div class="ed-card">
-            <h3><span class="ed-step">4</span>자막 넣기 <span class="ed-free">폰트·모양</span></h3>
-            <p class="ed-hint">한글은 Canvas로 그려 깨짐 없이 합성합니다. 오른쪽 미리보기에 바로 반영됩니다.</p>
-            <label class="ed-sw ed-sw-inline">
-              <input type="checkbox" id="edSubOn" checked>
-              <span class="ed-sw-ui" aria-hidden="true"></span>
-              <span class="ed-sw-tx"><b>자막 사용</b><i>끄면 글자 없이 영상만 나갑니다</i></span>
-            </label>
-            <div class="ed-autosub" id="edAutoSub">
-              <div class="ed-autosub-head">
-                <b>🎙 자동 자막 <span class="ed-free">말하는 대로 · 단어 강조</span></b>
-                <span class="ed-autosub-left" id="edSttLeft"></span>
+            <h3><span class="ed-step">4</span>자막 넣기 <span class="ed-free">자동 자막 · 디자인</span></h3>
+            <p class="ed-hint"><b>① 위쪽 제목 → ② 아래 자막 방식 → ③ 디자인</b> 순서로 고르면 끝입니다. 오른쪽 미리보기에 바로 반영됩니다.</p>
+
+            <div class="sx-block">
+              <div class="sx-label"><span class="sx-no">1</span><b>상단 후킹 제목</b><i>영상 내내 위쪽에 고정 · 비우면 표시 안 함</i></div>
+              <input type="text" id="edTitle" class="sx-input" maxlength="70" placeholder="예) 이거 하나만 바꿔도 3배 빨라집니다" aria-label="상단 후킹 제목">
+            </div>
+
+            <div class="sx-block">
+              <div class="sx-label"><span class="sx-no">2</span><b>아래 자막은 어떻게 넣을까요?</b></div>
+              <div class="sx-mode" id="edSubMode" role="radiogroup" aria-label="하단 자막 방식">
+                <button type="button" data-submode="auto" class="on" role="radio" aria-checked="true"><span class="sx-ic">🎙</span><b>말하는 대로 자동</b><i>음성을 받아써서 지금 말하는 단어를 강조</i><em>추천</em></button>
+                <button type="button" data-submode="manual" role="radio" aria-checked="false"><span class="sx-ic">✏️</span><b>직접 쓴 한 줄</b><i>영상 내내 같은 문구를 고정</i></button>
+                <button type="button" data-submode="off" role="radio" aria-checked="false"><span class="sx-ic">⛔</span><b>아래 자막 없음</b><i>제목만 표시</i></button>
               </div>
-              <p class="ed-hint">말소리를 인식해 자막을 만들고, <b>지금 말하는 단어를 강조색으로</b> 띄웁니다. 틀린 글자는 아래 목록에서 바로 고치세요.<br>
-                <span class="ed-autosub-privacy">자동 자막을 누르면 <b>선택 구간의 음성만</b> 인식 서버(Groq)로 보내 글자로 바꾸고, 쇼츠닥터는 음성을 저장하지 않습니다. 영상 화면은 전송되지 않습니다.</span></p>
-              <div class="ed-autosub-actions">
-                <button type="button" class="btn btn-primary sm" id="edSttRun" disabled>자동 자막 만들기</button>
-                <label class="ed-sw ed-sw-inline ed-autosub-sw">
-                  <input type="checkbox" id="edAutoSubOn" checked>
-                  <span class="ed-sw-ui" aria-hidden="true"></span>
-                  <span class="ed-sw-tx"><b>자동 자막 사용</b><i>켜 두면 아래 ‘하단 핵심 자막’ 대신 들어갑니다</i></span>
-                </label>
+
+              <div class="sx-pane on" data-pane="auto">
+                <div class="ed-autosub" id="edAutoSub">
+                  <div class="ed-autosub-head">
+                    <b>🎙 자동 자막</b>
+                    <span class="ed-autosub-left" id="edSttLeft"></span>
+                  </div>
+                  <ol class="sx-steps">
+                    <li>아래 버튼을 누르면 선택 구간의 말소리를 글자로 바꿉니다 (약 10~30초)</li>
+                    <li>틀린 글자는 목록에서 바로 고치세요 — 미리보기에 즉시 반영</li>
+                    <li>글자 크기·색은 아래 <b>③ 디자인</b>에서 고릅니다</li>
+                  </ol>
+                  <div class="ed-autosub-actions">
+                    <button type="button" class="btn btn-primary sm" id="edSttRun" disabled>자동 자막 만들기</button>
+                  </div>
+                  <p class="ed-autosub-privacy">선택 구간의 <b>음성만</b> 인식 서버(Groq)로 보내고, 쇼츠닥터는 음성을 저장하지 않습니다. 영상 화면은 전송되지 않습니다.</p>
+                  <p class="ed-jumpinfo" id="edSttInfo"></p>
+                  <div class="ed-sublist" id="edSubList"></div>
+                </div>
               </div>
-              <p class="ed-jumpinfo" id="edSttInfo"></p>
-              <div class="ed-sublist" id="edSubList"></div>
+              <div class="sx-pane" data-pane="manual">
+                <textarea id="edCaption" class="sx-input" rows="2" maxlength="80" placeholder="예) 지금 바로 확인하세요&#10;두 번째가 제일 무난합니다" aria-label="하단 한 줄 자막"></textarea>
+              </div>
             </div>
+
+            <div class="sx-block">
+              <div class="sx-label"><span class="sx-no">3</span><b>디자인</b><i>마음에 드는 스타일을 누르고, 필요하면 세부 조절</i></div>
+              <div class="sx-presets" id="edSubPreset"></div>
+              <div class="sx-detail">
+              <div class="ed-field">
+                <label>자막 글자 크기 <b class="sx-val" id="edSubScaleVal">100%</b></label>
+                <input type="range" id="edSubScale" min="60" max="150" step="5" value="100" aria-label="자막 글자 크기">
+              </div>
+              <div class="ed-field">
+                <label>자막 글자색</label>
+                <div class="ed-colors sx-colors" id="edSubColors">
+                  <button type="button" data-tcolor="#FFFFFF" class="on" style="background:#FFFFFF" aria-label="흰색"></button>
+                  <button type="button" data-tcolor="#FFE14D" style="background:#FFE14D" aria-label="노랑"></button>
+                  <button type="button" data-tcolor="#B8F5FF" style="background:#B8F5FF" aria-label="연하늘"></button>
+                  <button type="button" data-tcolor="#FFD6E7" style="background:#FFD6E7" aria-label="연분홍"></button>
+                  <button type="button" data-tcolor="#111827" style="background:#111827" aria-label="검정"></button>
+                  <input type="color" id="edSubColor" value="#FFFFFF" aria-label="자막 글자색 직접 선택">
+                </div>
+              </div>
+              <div class="ed-field">
+                <label>지금 말하는 단어 강조</label>
+                <div class="ed-seg ed-seg-tight sx-seg" id="edHiMode">
+                  <button type="button" data-himode="color" class="on"><b>강조색 글자</b></button>
+                  <button type="button" data-himode="box"><b>형광 박스</b></button>
+                  <button type="button" data-himode="none"><b>강조 없음</b></button>
+                </div>
+              </div>
+              <div class="ed-field">
+                <label>외곽선</label>
+                <div class="ed-seg ed-seg-tight sx-seg" id="edOutline">
+                  <button type="button" data-outline="0"><b>없음</b></button>
+                  <button type="button" data-outline="1"><b>얇게</b></button>
+                  <button type="button" data-outline="2" class="on"><b>보통</b></button>
+                  <button type="button" data-outline="3"><b>두껍게</b></button>
+                </div>
+              </div>
+              <div class="ed-field">
+                <label>자막 위치</label>
+                <div class="ed-seg ed-seg-tight sx-seg" id="edSubPos">
+                  <button type="button" data-pos="center"><b>가운데</b></button>
+                  <button type="button" data-pos="mid" class="on"><b>아래쪽</b></button>
+                  <button type="button" data-pos="low"><b>맨 아래</b></button>
+                </div>
+              </div>
             <div class="ed-field">
-              <label for="edTitle">상단 후킹 제목</label>
-              <input type="text" id="edTitle" maxlength="70" placeholder="예) 이거 하나만 바꿔도 3배 빨라집니다">
-            </div>
-            <div class="ed-field">
-              <label for="edCaption">하단 핵심 자막 <span class="opt">줄바꿈 가능</span></label>
-              <textarea id="edCaption" rows="2" maxlength="80" placeholder="예) 지금 바로 확인하세요&#10;두 번째가 제일 무난합니다"></textarea>
-            </div>
-            <div class="ed-field">
-              <label>폰트</label>
+              <label>폰트 <span class="opt">제목·자막 공통</span></label>
               <div class="ed-chips" id="edFont">
                 <button type="button" class="ed-chip on" data-font="pretendard" style="font-family:Pretendard,sans-serif">Pretendard</button>
                 <button type="button" class="ed-chip" data-font="noto" style="font-family:'Noto Sans KR',sans-serif">Noto Sans KR</button>
@@ -385,7 +448,7 @@
               </div>
             </div>
             <div class="ed-field">
-              <label>글자 크기</label>
+              <label>제목 글자 크기</label>
               <div class="ed-seg ed-seg-tight" id="edSize">
                 <button type="button" data-size="0.82"><b>작게</b></button>
                 <button type="button" data-size="1" class="on"><b>보통</b></button>
@@ -399,7 +462,7 @@
               </div>
             </div>
             <div class="ed-field">
-              <label>자막 모양</label>
+              <label>제목 모양 <span class="opt">직접 쓴 한 줄 자막에도 적용</span></label>
               <div class="ed-styles" id="edStyle">
                 <button type="button" class="ed-style on" data-style="outline">
                   <span class="ed-style-demo outline">Aa</span><b>깔끔 외곽선</b><i>배경 없이 또렷하게</i>
@@ -416,7 +479,7 @@
               </div>
             </div>
             <div class="ed-field">
-              <label>강조 색상</label>
+              <label>강조색 <span class="opt">말하는 단어 · 진행 바 · 제목 포인트</span></label>
               <div class="ed-colors" id="edColors">
                 <button type="button" data-color="#FF2E5B" class="on" style="background:#FF2E5B" aria-label="브랜드 레드"></button>
                 <button type="button" data-color="#FFD400" style="background:#FFD400" aria-label="옐로"></button>
@@ -427,11 +490,13 @@
                 <input type="color" id="edColor" value="#FF2E5B" aria-label="색상 직접 선택">
               </div>
             </div>
+              </div>
+            </div>
           </div>
 
           <div class="ed-card">
-            <h3><span class="ed-step">5</span>배경음악(BGM) <span class="ed-free">저작권 프리</span></h3>
-            <p class="ed-hint">직접 합성한 무저작권 트랙입니다(CC0 · 출처 표기 불필요 · 상업적 사용 가능). 원본 목소리는 그대로 두고 BGM만 깔립니다.</p>
+            <h3><span class="ed-step">5</span>배경음악(BGM) <span class="ed-free">저작권 프리 · 100곡+</span></h3>
+            <p class="ed-hint">16개 장르 100곡이 넘는 곡을 쇼츠닥터가 <b>직접 합성</b>했습니다(CC0 · 출처 표기 불필요 · 상업적 사용 가능). 제목·자막·편집 템포를 보고 <b>어울리는 4곡을 먼저 골라 드립니다.</b> 원본 목소리는 그대로 두고 BGM만 깔립니다.</p>
             <div class="ed-bgm" id="edBgm"></div>
             <div class="ed-field" style="margin-top:12px">
               <label for="edBgmVol">BGM 볼륨 <b id="edBgmVal" class="ed-vol">25%</b></label>
@@ -715,7 +780,7 @@
   <div style="padding:40px;text-align:center;font-family:sans-serif">쇼츠닥터는 자바스크립트가 필요합니다. 브라우저 설정에서 자바스크립트를 켜 주세요.</div>
 </noscript>
 
-<script src="config.js?v=6.1.0"></script>
+<script src="config.js?v=7.0.0"></script>
 <script src="assets/js/samples.js?v=5.0.0"></script>
 <script src="assets/js/core.js?v=5.0.0"></script>
 <script src="assets/js/api.js?v=5.0.0"></script>
@@ -727,9 +792,11 @@
 <script src="assets/js/admin.js?v=5.0.1"></script>
 <script src="assets/js/report.js?v=5.0.0"></script>
 <script src="assets/js/ffmpeg-client.js?v=6.1.0"></script>
-<script src="assets/js/style.js?v=5.0.0"></script>
-<script src="assets/js/editor.js?v=6.1.0"></script>
-<script src="assets/js/pcworker.js?v=6.1.0"></script>
+<script src="assets/js/bgm-catalog.js?v=7.0.0"></script>
+<script src="assets/js/bgm.js?v=7.0.0"></script>
+<script src="assets/js/style.js?v=7.0.0"></script>
+<script src="assets/js/editor.js?v=7.0.0"></script>
+<script src="assets/js/pcworker.js?v=7.0.0"></script>
 <script src="assets/js/app.js?v=5.0.0"></script>
 </body>
 </html>

@@ -66,6 +66,14 @@
     /* v6 자동 자막 (음성 인식 + 단어 강조) */
     subs: null,          // { key, pieces:[{s,e}] (원본 초), words:[{w,s,e}] (원본 초), segs:[...] }
     autoSub: true,
+    /* v7 하단 자막 방식: auto(말하는 대로) | manual(직접 쓴 한 줄) | off */
+    subMode: 'auto',
+    /* v7 자동 자막 디자인 */
+    as: { preset: '', scale: 1, color: '#FFFFFF', hiMode: 'color', outline: 2, pos: 'mid' },
+    /* v7 완성 길이 목표(초) · 0 = 구간 그대로 */
+    targetSec: (ECFG.targetSec === 0 ? 0 : (Number(ECFG.targetSec) || 50)),
+    /* v7 BGM 라이브러리 */
+    bgmShuffle: 0, bgmLibOpen: false, bgmGenre: '', bgmQuery: '', bgmLimit: 24, bgmRec: [], bgmRecSig: '',
     sttBusy: false,
     sttQuota: null,
     /* 레퍼런스 스타일 */
@@ -675,7 +683,7 @@
     drawTextLayer(c, W, H, {
       on: state.subOn,
       title: state.title,
-      caption: auto ? '' : state.caption,
+      caption: (auto || state.subMode !== 'manual') ? '' : state.caption,
       accent: state.accent,
       font: state.font,
       weight: fontWeight(),
@@ -687,6 +695,16 @@
       var cur = previewSubAt(vid.currentTime);
       if (cur) drawAutoSub(c, W, H, cur.seg, cur.active, 1, 0);
       markSubRow(cur ? cur.idx : -1);
+    } else if (!auto && state.subMode === 'auto') {
+      /* 아직 자동 자막을 안 만들었으면 예시 문장으로 디자인을 보여 준다 */
+      drawAutoSub(c, W, H, SAMPLE_SEG, 2, 1, 0);
+      c.save();
+      c.font = '700 ' + Math.round(W * 0.026) + 'px Pretendard, sans-serif';
+      c.textAlign = 'center';
+      c.fillStyle = 'rgba(255,255,255,0.75)';
+      var by = subBand(H).y + subBand(H).h - Math.round(H * 0.02);
+      c.fillText('자동 자막 예시 · 실제 자막은 ‘자동 자막 만들기’ 후 표시', W / 2, by);
+      c.restore();
     }
 
     if (isReady && piecesNow().length) {
@@ -804,12 +822,13 @@
           state.end = clamp(pre.end, 0, state.duration);
         } else {
           state.start = 0;
-          state.end = Math.min(state.duration, ECFG.defaultSeconds || 30);
+          state.end = Math.min(state.duration, state.targetSec ? windowFor(state.targetSec) : (ECFG.defaultSeconds || 30));
         }
         if (state.end - state.start < 1) state.end = Math.min(state.duration, state.start + 5);
         syncTimeInputs();
         try { vid.currentTime = state.start + 0.05; } catch (e) {}
         updateMeta();
+        renderBgm();
         $('edGen').disabled = false;
         renderSttLeft();
         scheduleDraw();
@@ -874,15 +893,99 @@
     drawPreview();
   }
 
+  /* ---------------- 완성 길이 목표 (40/50/60초) ---------------- */
+  /** 목표 길이를 만들려면 원본을 얼마나 잡아야 하나 (무음 컷·배속을 감안한 첫 추정) */
+  function windowFor(target) {
+    return Math.round(target * (Number(state.tempo) || 1.1) * 1.45);
+  }
+  /** 지금 설정으로 예상되는 완성 길이(초) */
+  function estimateOut() {
+    var tempo = Number(state.tempo) || 1;
+    if (state.timeline.length) return totalDur() / tempo;
+    var d = Math.max(0, state.end - state.start);
+    var an = state.analysis;
+    if (state.jumpCut && an && an.keeps && an.span && Math.abs(an.span - d) < 0.5) {
+      var k = 0;
+      an.keeps.forEach(function (x) { k += x.e - x.s; });
+      return k / tempo;
+    }
+    return d * (state.jumpCut ? 0.78 : 1) / tempo;
+  }
+  function paintTarget() {
+    Array.prototype.forEach.call(doc.querySelectorAll('#edTargetSeg button'), function (b) {
+      b.classList.toggle('on', Number(b.getAttribute('data-target')) === Number(state.targetSec || 0));
+    });
+    var note = $('edTargetNote');
+    if (note) {
+      note.innerHTML = state.timeline.length
+        ? '타임라인 조각을 직접 만들었으면 그 길이를 그대로 씁니다. 목표 길이는 조각이 없을 때 적용됩니다.'
+        : state.targetSec
+          ? '말 없는 부분을 자른 뒤 완성 영상이 <b>약 ' + state.targetSec + '초</b>가 되도록 <b>끝 시간을 자동으로 늘리거나 줄입니다.</b> 문장 중간에서 끊기지 않게 말이 멈춘 지점에서 자릅니다.'
+          : '시작~끝 구간을 그대로 씁니다. 완성 길이는 무음 컷·배속에 따라 짧아질 수 있습니다.';
+    }
+  }
+
+  /**
+   * 무음 분석 + 목표 길이 맞추기. state.start 기준 상대 초의 keeps 를 돌려준다.
+   * 목표가 있으면 결과가 목표보다 짧을 때 끝을 늘려 다시 분석하고(최대 4번), 길면 말이 끊긴 지점에서 자른다.
+   */
+  async function fitAndAnalyze(ff, inName, onStage) {
+    var target = Number(state.targetSec) || 0;
+    var tempo = Number(state.tempo) || 1;
+    var an = null, kept = 0, dur = 0, out = 0;
+    var useTarget = target > 0 && !state.timeline.length;
+    for (var round = 0; round < 4; round++) {
+      dur = state.end - state.start;
+      if (onStage) onStage(round);
+      if (state.jumpCut) {
+        an = await analyzeSegment(ff, inName, state.start, dur);
+      } else {
+        an = { keeps: [{ s: 0, e: dur }], removed: 0, cuts: 1, hasAudio: true, thr: 0 };
+      }
+      kept = 0;
+      an.keeps.forEach(function (k) { kept += k.e - k.s; });
+      out = kept / tempo;
+      if (!useTarget || out >= target * 0.93 || state.end >= state.duration - 0.2) break;
+      var ratio = Math.max(0.35, kept / Math.max(0.5, dur));
+      var need = (target - out) * tempo / ratio;
+      state.end = Math.min(state.duration, Math.round((state.end + need * 1.08 + 1.5) * 10) / 10);
+    }
+    if (useTarget && out > target * 1.07) {
+      /* 목표를 넘치면 말이 멈춘 지점(조각 끝)에서 자른다 */
+      var limit = target * tempo, acc = 0, cut = [];
+      for (var i = 0; i < an.keeps.length; i++) {
+        var k = an.keeps[i], len = k.e - k.s;
+        if (acc + len <= limit + 1.2 || !cut.length) { cut.push(k); acc += len; }
+        else break;
+      }
+      if (!state.jumpCut) cut = [{ s: 0, e: Math.min(dur, limit) }];
+      an.keeps = cut;
+      an.cuts = cut.length;
+      state.end = Math.round((state.start + cut[cut.length - 1].e) * 10) / 10;
+      dur = state.end - state.start;
+      var k2 = 0;
+      cut.forEach(function (x) { k2 += x.e - x.s; });
+      an.removed = Math.max(0, Math.round((dur - k2) * 10) / 10);
+    }
+    an.span = state.end - state.start;
+    state.analysis = an;
+    syncTimeInputs();
+    return an;
+  }
+
   function updateMeta() {
     var t = $('edCutLen');
     var d = state.timeline.length ? totalDur() : (state.end - state.start);
     if (t) {
+      var est = estimateOut();
       t.innerHTML = d > 0
-        ? '<b>' + fmtTimeLong(d) + '</b> 컷 · 원본 ' + fmtTimeLong(state.duration) +
+        ? '원본 <b>' + fmtTimeLong(d) + '</b> 사용 → 완성 예상 <b class="ed-est">약 ' + Math.round(est) + '초</b>' +
+          (state.targetSec && !state.timeline.length ? ' <span class="ed-est-tag">목표 ' + state.targetSec + '초</span>' : '') +
+          ' · 전체 ' + fmtTimeLong(state.duration) +
           (state.timeline.length ? ' · 조각 ' + state.timeline.length + '개' : '')
         : '영상을 올리면 컷 길이가 계산됩니다.';
     }
+    paintTarget();
     var total = $('edTotal');
     if (total) total.textContent = fmtTimeLong(state.duration);
   }
@@ -904,6 +1007,13 @@
     var dur = state.duration || 0;
     if (isNaN(s)) s = state.start;
     if (isNaN(e)) e = state.end;
+    /* 끝 시간을 직접 고치면 '구간 그대로', 시작만 바꾸면 목표 길이에 맞춰 끝을 다시 잡는다 */
+    if (Math.abs(e - state.end) > 0.15 && state.targetSec) {
+      state.targetSec = 0;
+      paintTarget();
+    } else if (Math.abs(s - state.start) > 0.15 && state.targetSec && dur) {
+      e = Math.min(dur, s + windowFor(state.targetSec));
+    }
     s = clamp(s, 0, Math.max(0, dur - 0.5));
     e = clamp(e, 0, dur || e);
     if (e - s < 0.5) e = Math.min(dur || (s + 1), s + 1);
@@ -927,7 +1037,7 @@
     drawTextLayer(cc, W, H, {
       on: state.subOn,
       title: state.title,
-      caption: (hasAutoSubs() || opts.noCaption) ? '' : state.caption,
+      caption: (state.subMode !== 'manual' || hasAutoSubs() || opts.noCaption) ? '' : state.caption,
       accent: state.accent,
       font: state.font,
       weight: fontWeight(),
@@ -1317,7 +1427,8 @@
     /* 입력 순서: 0 원본 · 1 ov.png · (bar.png) · (bgm.m4a) · (자막 시퀀스) — 번호는 opt.*Idx 와 일치해야 함 */
     var args = ['-ss', fx(opt.seek), '-i', opt.inName, '-i', 'ov.png'];
     if (opt.prog) args = args.concat(['-i', 'bar.png']);
-    if (opt.bgm) args = args.concat(['-i', 'bgm.m4a']);
+    /* BGM 은 약 60초 루프 곡 → 영상이 더 길면 반복해서 깐다 */
+    if (opt.bgm) args = args.concat(['-stream_loop', '-1', '-i', 'bgm.m4a']);
     if (opt.subs) args = args.concat(['-f', 'concat', '-safe', '0', '-i', 'subs.txt']);
     args = args.concat(['-filter_complex', graph, '-map', '[v]']);
     if (audioLabel) args = args.concat(['-map', audioLabel, '-c:a', 'aac', '-b:a', '128k']);
@@ -1351,7 +1462,7 @@
 
   function bgmTrack() {
     if (!state.bgm) return null;
-    return BGM_TRACKS.filter(function (t) { return t.key === state.bgm; })[0] || null;
+    return findTrack(state.bgm);
   }
 
   async function generate() {
@@ -1359,11 +1470,17 @@
     clearError();
     if (!state.file) { showError('영상이 없습니다', '먼저 편집할 영상 파일을 올려 주세요.', ''); return; }
 
+    var fitTarget = !!(state.targetSec && !state.timeline.length);
+    if (fitTarget && !state.jumpCut) {
+      /* 무음 컷을 끄면 목표 길이 × 배속만큼 원본을 잡는다 */
+      state.end = Math.min(state.duration, Math.round((state.start + state.targetSec * (Number(state.tempo) || 1)) * 10) / 10);
+      syncTimeInputs();
+    }
     var basePieces = piecesNow().map(function (p) { return { s: p.s, e: p.e, role: p.role, label: p.label }; });
     var dur = 0;
     basePieces.forEach(function (p) { dur += Math.max(0, p.e - p.s); });
     if (!(dur > 0.4)) { showError('구간을 확인해 주세요', '끝 시간이 시작 시간보다 뒤여야 합니다.', ''); return; }
-    if (dur > (ECFG.maxSeconds || 90)) {
+    if (!fitTarget && dur > (ECFG.maxSeconds || 90)) {
       showError('구간이 너무 깁니다', '쇼츠는 ' + (ECFG.maxSeconds || 90) + '초 이내를 권장합니다. 조각 길이를 줄여 주세요.', '현재 ' + fmtTimeLong(dur));
       return;
     }
@@ -1417,8 +1534,10 @@
           an = state.analysis || { keeps: keeps, removed: Math.max(0, Math.round((dur - keptSum) * 10) / 10), cuts: keeps.length, hasAudio: true, thr: 0 };
         } else {
           setProgress(13, '무음 구간 분석 중…', '선택 구간의 오디오 파형을 브라우저에서 직접 계산합니다.');
-          an = await analyzeSegment(ff, inName, state.start, dur);
-          state.analysis = an;
+          an = await fitAndAnalyze(ff, inName, function (r) {
+            if (r) setProgress(13, '목표 ' + state.targetSec + '초에 맞춰 구간을 늘리는 중… (' + (r + 1) + '차)', '말이 끊기지 않는 지점을 찾고 있습니다.');
+          });
+          dur = state.end - state.start;
           keeps = (an.keeps && an.keeps.length) ? an.keeps : [{ s: 0, e: dur }];
         }
         pieces = expandPieces(keeps.map(function (k) { return { s: k.s + state.start, e: k.e + state.start, role: 'body' }; }));
@@ -1753,6 +1872,7 @@
     var vt = $('edBgmVal');
     if (vt) vt.textContent = Math.round(state.bgmVol * 100) + '%';
     renderBgm();
+    paintSubDesign();
     $('edCaption').style.height = 'auto';
     $('edCaption').style.height = Math.min(120, $('edCaption').scrollHeight + 4) + 'px';
   }
@@ -1760,51 +1880,187 @@
   /* ------------------------------------------------------------------ */
   /* BGM UI                                                             */
   /* ------------------------------------------------------------------ */
-  function renderBgm() {
-    var box = $('edBgm');
-    if (!box) return;
-    var cards = '<button type="button" class="ed-bgm-card' + (!state.bgm ? ' on' : '') + '" data-bgm="">' +
-      '<div><b>없음</b><span>원본 소리만</span></div>' +
-      '<span class="ed-bgm-play" aria-hidden="true">—</span></button>';
-    cards += BGM_TRACKS.map(function (t) {
-      var on = state.bgm === t.key;
-      var playing = state.bgmPlaying === t.key;
-      return '<button type="button" class="ed-bgm-card' + (on ? ' on' : '') + '" data-bgm="' + esc(t.key) + '">' +
-        '<div><b>' + esc(t.name) + '</b><span>' + esc(t.desc) + ' · ' + t.bpm + ' BPM</span></div>' +
-        '<span class="ed-bgm-play' + (playing ? ' playing' : '') + '" data-bgm-play="' + esc(t.key) + '" role="button" tabindex="0" aria-label="미리듣기">' +
-          (playing ? '❚❚' : '▶') + '</span></button>';
-    }).join('');
-    box.innerHTML = cards;
+  var BGMLIB = root.SD_BGM || null;
+  var bgmTimer = null;
+  function findTrack(key) {
+    if (!key) return null;
+    if (BGMLIB) return BGMLIB.byKey(key);
+    return BGM_TRACKS.filter(function (t) { return t.key === key; })[0] || null;
+  }
+  function bgmSoon() {
+    if (bgmTimer) root.clearTimeout(bgmTimer);
+    bgmTimer = root.setTimeout(function () { bgmTimer = null; renderBgm(); }, 500);
+  }
+  /** 추천 에너지(1~5): 스타일 학습 결과 → 편집 배속 순으로 본다 */
+  function bgmEnergy() {
+    var p = root.SD_STYLE && root.SD_STYLE.state && root.SD_STYLE.state.profile;
+    if (state.styleNo && p && p.estCutsPerMin) {
+      return p.estCutsPerMin >= 22 ? 4.5 : p.estCutsPerMin >= 13 ? 3.5 : 2.2;
+    }
+    var tp = Number(state.tempo) || 1.1;
+    return tp >= 1.2 ? 4.2 : tp <= 1.0 ? 2.5 : 3.2;
+  }
+  function bgmText() {
+    var bits = [state.title, state.caption];
+    if (state.file && state.file.name) bits.push(state.file.name.replace(/\.[^.]+$/, ''));
+    if (state.prefill) bits.push(state.prefill.videoTitle || '', state.prefill.label || '');
+    if (state.subs && state.subs.words) bits.push(state.subs.words.slice(0, 80).map(function (w) { return w.w; }).join(' '));
+    return bits.filter(Boolean).join(' ');
+  }
+  function meter(e) {
+    var n = Math.round(clamp(Number(e) || 3, 1, 5));
+    var s = '';
+    for (var i = 1; i <= 5; i++) s += '<i' + (i <= n ? ' class="on"' : '') + '></i>';
+    return '<span class="bg-meter" title="에너지 ' + n + '/5" aria-label="에너지 ' + n + '/5">' + s + '</span>';
+  }
+  function playBtn(key) {
+    var on = state.bgmPlaying === key;
+    return '<button type="button" class="bg-play' + (on ? ' playing' : '') + '" data-bgm-play="' + esc(key) + '" aria-label="' +
+      (on ? '미리듣기 멈춤' : '미리듣기') + '">' + (on ? '❚❚' : '▶') + '</button>';
+  }
+  function genreOf(t) { return BGMLIB ? BGMLIB.genreLabel(t.genre) : (t.desc || ''); }
 
-    box.querySelectorAll('[data-bgm]').forEach(function (b) {
-      b.addEventListener('click', function (ev) {
-        if (ev.target.closest('[data-bgm-play]')) return;
-        state.bgm = b.getAttribute('data-bgm') || '';
-        stopBgm();
+  function buildBgmShell(box) {
+    var total = BGMLIB ? BGMLIB.count() : BGM_TRACKS.length;
+    box.innerHTML =
+      '<div class="bg-rec-head"><b>🎧 이 영상에 어울리는 추천 4곡</b>' +
+        '<button type="button" class="ed-mini" data-bgm-more>다른 추천 ↻</button></div>' +
+      '<p class="bg-rec-basis" id="edBgmBasis"></p>' +
+      '<div class="bg-rec" id="edBgmRec"></div>' +
+      '<div class="bg-tools">' +
+        '<button type="button" class="bg-none" data-bgm-pick="">🔇 BGM 없이</button>' +
+        '<button type="button" class="bg-libbtn" data-bgm-lib>전체 라이브러리 <b>' + total + '곡</b> 둘러보기 <span>▾</span></button>' +
+      '</div>' +
+      '<div class="bg-picked" id="edBgmPicked"></div>' +
+      '<div class="bg-lib" id="edBgmLib">' +
+        '<div class="bg-search"><input type="search" id="edBgmQ" placeholder="곡 이름·분위기로 찾기 (예: 여름, 잔잔, 운동)" aria-label="BGM 검색"></div>' +
+        '<div class="bg-genres" id="edBgmGenres"></div>' +
+        '<div class="bg-list" id="edBgmList"></div>' +
+      '</div>';
+    box.setAttribute('data-built', '1');
+
+    box.addEventListener('click', function (ev) {
+      var t = ev.target;
+      var play = t.closest('[data-bgm-play]');
+      if (play) { ev.stopPropagation(); toggleBgmPreview(play.getAttribute('data-bgm-play')); return; }
+      if (t.closest('[data-bgm-more]')) { state.bgmShuffle = (state.bgmShuffle || 0) + 1; renderBgm(); return; }
+      if (t.closest('[data-bgm-lib]')) { state.bgmLibOpen = !state.bgmLibOpen; renderBgm(); return; }
+      var gb = t.closest('[data-bgm-genre]');
+      if (gb) { state.bgmGenre = gb.getAttribute('data-bgm-genre'); state.bgmLimit = 24; renderBgmList(); return; }
+      if (t.closest('[data-bgm-limit]')) { state.bgmLimit = (state.bgmLimit || 24) + 24; renderBgmList(); return; }
+      var pick = t.closest('[data-bgm-pick]');
+      if (pick) {
+        state.bgm = pick.getAttribute('data-bgm-pick') || '';
         renderBgm();
         var note = $('edBgmNote');
         var tr = bgmTrack();
-        if (note) note.textContent = tr ? tr.name + ' 선택됨 · 원본 목소리와 섞여 렌더됩니다.' : '트랙을 고르면 ▶ 미리듣기로 분위기를 확인하세요.';
-      });
+        if (note) note.textContent = tr ? '‘' + tr.name + '’ 선택됨 · 원본 목소리와 섞여 렌더되고, 영상이 길면 자연스럽게 반복됩니다.' : 'BGM 없이 원본 소리만 씁니다.';
+      }
     });
-    box.querySelectorAll('[data-bgm-play]').forEach(function (b) {
-      b.addEventListener('click', function (ev) {
-        ev.stopPropagation();
-        var key = b.getAttribute('data-bgm-play');
-        var tr = BGM_TRACKS.filter(function (t) { return t.key === key; })[0];
-        if (!tr) return;
-        var au = $('edBgmAudio');
-        if (!au) return;
-        if (state.bgmPlaying === key) { stopBgm(); return; }
-        stopBgm();
-        state.bgmPlaying = key;
-        au.src = tr.file;
-        au.volume = Math.max(0.05, state.bgmVol);
-        au.currentTime = 0;
-        au.play().catch(function () {});
-        renderBgm();
-      });
+    box.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      var pick = ev.target.closest && ev.target.closest('[data-bgm-pick]');
+      if (pick && pick.tagName !== 'BUTTON') { ev.preventDefault(); pick.click(); }
     });
+    var q = $('edBgmQ');
+    if (q) q.addEventListener('input', function () { state.bgmQuery = q.value; state.bgmLimit = 24; renderBgmList(); });
+  }
+
+  function renderBgm() {
+    var box = $('edBgm');
+    if (!box) return;
+    if (!box.getAttribute('data-built')) buildBgmShell(box);
+
+    /* 추천 4곡 (입력이 바뀔 때만 다시 계산) */
+    var ctx = { text: bgmText(), energy: bgmEnergy(), shuffle: state.bgmShuffle || 0 };
+    var sig = JSON.stringify(ctx);
+    if (BGMLIB && sig !== state.bgmRecSig) {
+      state.bgmRec = BGMLIB.recommend(ctx, 4);
+      state.bgmRecSig = sig;
+      var tt = BGMLIB.textTags(ctx.text);
+      var basis = $('edBgmBasis');
+      if (basis) {
+        basis.innerHTML = '추천 근거 · ' + (tt.hits.length
+          ? '키워드 <b>' + esc(tt.hits.slice(0, 3).join(', ')) + '</b>'
+          : '제목·자막을 쓰면 내용에 맞춰 더 정확해집니다') +
+          ' · 편집 에너지 <b>' + ctx.energy.toFixed(1) + '/5</b>' + (state.styleNo ? ' (스타일 학습 반영)' : ' (배속 ' + fmtTempo(state.tempo) + ')');
+      }
+    }
+    var recBox = $('edBgmRec');
+    if (recBox) {
+      var recs = BGMLIB ? (state.bgmRec || []) : BGM_TRACKS.map(function (t) { return { track: t, reason: t.desc }; });
+      recBox.innerHTML = recs.map(function (r, i) {
+        var t = r.track;
+        var on = state.bgm === t.key;
+        return '<div class="bg-card' + (on ? ' on' : '') + '" data-bgm-pick="' + esc(t.key) + '" role="button" tabindex="0" aria-pressed="' + on + '">' +
+          '<span class="bg-rank">' + (i + 1) + '</span>' +
+          playBtn(t.key) +
+          '<div class="bg-tx"><b>' + esc(t.name) + '</b>' +
+            '<span>' + esc(genreOf(t)) + ' · ' + t.bpm + ' BPM</span>' +
+            '<em>' + esc(r.reason || '') + '</em></div>' +
+          '<div class="bg-side">' + meter(t.energy) + '<span class="bg-check">' + (on ? '✓ 선택됨' : '선택') + '</span></div>' +
+        '</div>';
+      }).join('');
+    }
+    var none = box.querySelector('.bg-none');
+    if (none) none.classList.toggle('on', !state.bgm);
+    var libBtn = box.querySelector('[data-bgm-lib]');
+    if (libBtn) libBtn.classList.toggle('open', !!state.bgmLibOpen);
+    var lib = $('edBgmLib');
+    if (lib) lib.classList.toggle('on', !!state.bgmLibOpen);
+
+    /* 추천 밖에서 고른 곡은 따로 보여 준다 */
+    var picked = $('edBgmPicked');
+    if (picked) {
+      var cur = bgmTrack();
+      var inRec = cur && (state.bgmRec || []).some(function (r) { return r.track.key === cur.key; });
+      picked.innerHTML = cur && !inRec
+        ? playBtn(cur.key) + '<span>선택한 곡 <b>' + esc(cur.name) + '</b> · ' + esc(genreOf(cur)) + ' · ' + cur.bpm + ' BPM</span>'
+        : '';
+      picked.classList.toggle('on', !!(cur && !inRec));
+    }
+    if (state.bgmLibOpen) renderBgmList();
+  }
+
+  function renderBgmList() {
+    var list = $('edBgmList');
+    var gbox = $('edBgmGenres');
+    if (!list || !BGMLIB) return;
+    var g = state.bgmGenre || '';
+    if (gbox) {
+      gbox.innerHTML = '<button type="button" data-bgm-genre=""' + (!g ? ' class="on"' : '') + '>전체 ' + BGMLIB.count() + '</button>' +
+        BGMLIB.genres().map(function (x) {
+          return '<button type="button" data-bgm-genre="' + esc(x.key) + '"' + (g === x.key ? ' class="on"' : '') + '>' +
+            esc(x.label) + ' <i>' + x.count + '</i></button>';
+        }).join('');
+    }
+    var rows = BGMLIB.search(state.bgmQuery || '', g);
+    var lim = state.bgmLimit || 24;
+    list.innerHTML = (rows.length ? rows.slice(0, lim).map(function (t) {
+      var on = state.bgm === t.key;
+      return '<div class="bg-row' + (on ? ' on' : '') + '" data-bgm-pick="' + esc(t.key) + '" role="button" tabindex="0" aria-pressed="' + on + '">' +
+        playBtn(t.key) +
+        '<div class="bg-row-tx"><b>' + esc(t.name) + '</b><span>' + esc(genreOf(t)) + ' · ' + esc((t.moods || []).slice(0, 2).join('·')) + '</span></div>' +
+        '<span class="bg-bpm">' + t.bpm + '</span>' + meter(t.energy) +
+        '<span class="bg-check">' + (on ? '✓' : '') + '</span>' +
+      '</div>';
+    }).join('') : '<p class="bg-empty">찾는 곡이 없습니다. 다른 분위기 단어로 검색해 보세요.</p>') +
+      (rows.length > lim ? '<button type="button" class="ed-mini bg-morebtn" data-bgm-limit>더 보기 (' + (rows.length - lim) + '곡 남음)</button>' : '');
+  }
+
+  function toggleBgmPreview(key) {
+    var tr = findTrack(key);
+    var au = $('edBgmAudio');
+    if (!tr || !au) return;
+    if (state.bgmPlaying === key) { stopBgm(); return; }
+    try { au.pause(); } catch (e) {}
+    state.bgmPlaying = key;
+    au.src = tr.file;
+    au.loop = true;
+    au.volume = Math.max(0.05, Math.min(1, state.bgmVol * 2.2));
+    au.currentTime = 0;
+    au.play().catch(function () {});
+    renderBgm();
   }
 
   function stopBgm() {
@@ -1829,7 +2085,10 @@
     state.subStyle = p.subtitleStyle || 'outline';
     state.font = p.subtitleFont || 'pretendard';
     state.titlePx = Math.round(92 * (Number(p.subtitleSize) || 1));
-    state.bgm = p.bgm || '';
+    state.as.scale = clamp(Number(p.subtitleSize) || 1, 0.6, 1.5);
+    state.as.preset = '';
+    /* BGM: 프로파일이 고른 무드에 맞춰 라이브러리 추천 1순위를 쓴다 */
+    state.bgm = p.bgmKey || p.bgm || '';
     state.bgmVol = clamp(Number(p.bgmVolume) || 0.25, 0, 0.8);
     state.subOn = true;
     state.jumpCut = true;
@@ -1882,7 +2141,7 @@
   }
 
   function hasAutoSubs() {
-    return !!(state.autoSub && state.subOn && state.subs && state.subs.segs && state.subs.segs.length);
+    return !!(state.subMode === 'auto' && state.subs && state.subs.segs && state.subs.segs.length);
   }
 
   function uint8ToB64(u8) {
@@ -1932,8 +2191,8 @@
   async function keepPieces(ff, inName) {
     var base = piecesNow().map(function (p) { return { s: p.s, e: p.e }; });
     if (state.timeline.length || !state.jumpCut) return { pieces: base, an: null };
+    var an = await fitAndAnalyze(ff, inName);
     var dur = state.end - state.start;
-    var an = await analyzeSegment(ff, inName, state.start, dur);
     var keeps = (an.keeps && an.keeps.length) ? an.keeps : [{ s: 0, e: dur }];
     return { pieces: keeps.map(function (k) { return { s: k.s + state.start, e: k.e + state.start }; }), an: an };
   }
@@ -1997,30 +2256,74 @@
     return true;
   }
 
-  function hiColor() {
-    var c = hexToRgb(state.accent || '#FFD400');
+  function hiColor(acc) {
+    acc = acc || state.accent || '#FFD400';
+    var c = hexToRgb(acc);
     var lum = (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255;
     /* 흰색·검정 같은 강조색은 자막 위에서 안 보이므로 노랑으로 */
     if (lum > 0.92 || lum < 0.25) return '#FFD400';
-    return state.accent;
+    return acc;
+  }
+  function lumOf(hex) {
+    var c = hexToRgb(hex || '#FFFFFF');
+    return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255;
   }
 
-  function subBand(H) {
-    return { y: Math.round(H * 0.56), h: Math.round(H * 0.30) };
+  /* ---------------- v7 자동 자막 디자인 ---------------- */
+  var SUB_POS = { center: 0.5, mid: 0.71, low: 0.8 };
+  var OUTLINE_W = [0, 0.11, 0.2, 0.3];
+  var SAMPLE_SEG = { words: [{ w: '지금' }, { w: '말하는' }, { w: '단어가' }, { w: '이렇게' }, { w: '강조돼요' }] };
+  /* 디자인 프리셋: 폰트·강조색까지 한 번에 바꾼다 */
+  var SUB_PRESETS = [
+    { key: 'basic', name: '기본 강조', desc: '흰 글자 + 노랑 강조', font: 'pretendard', accent: '#FFD400', as: { scale: 1, color: '#FFFFFF', hiMode: 'color', outline: 2 } },
+    { key: 'variety', name: '예능 노랑', desc: '굵은 노랑 글자', font: 'black', accent: '#FF2E5B', as: { scale: 1.1, color: '#FFE14D', hiMode: 'color', outline: 3 } },
+    { key: 'box', name: '형광 박스', desc: '말하는 단어에 형광펜', font: 'pretendard', accent: '#FFD400', as: { scale: 1, color: '#FFFFFF', hiMode: 'box', outline: 2 } },
+    { key: 'neon', name: '네온 시안', desc: '시원한 하늘색 강조', font: 'pretendard', accent: '#22D3EE', as: { scale: 1, color: '#FFFFFF', hiMode: 'color', outline: 3 } },
+    { key: 'minimal', name: '깔끔 미니멀', desc: '작고 담백하게', font: 'noto', accent: '#FFD400', as: { scale: 0.85, color: '#FFFFFF', hiMode: 'none', outline: 1 } },
+    { key: 'pink', name: '핑크 팝', desc: '분홍 박스로 귀엽게', font: 'black', accent: '#FF5FA2', as: { scale: 1.05, color: '#FFFFFF', hiMode: 'box', outline: 2 } }
+  ];
+
+  /** 지금 자동 자막 스타일(덮어쓰기 가능) */
+  function subStyleNow(over) {
+    over = over || {};
+    var a = {};
+    var k;
+    for (k in state.as) a[k] = state.as[k];
+    for (k in (over.as || {})) a[k] = over.as[k];
+    var fk = over.font || state.font;
+    var f = FONTS[fk] || FONTS.pretendard || {};
+    return {
+      fontKey: fk,
+      fam: f.family || '"Pretendard", sans-serif',
+      weight: f.weight || '800',
+      scale: clamp(Number(a.scale) || 1, 0.5, 1.6),
+      color: a.color || '#FFFFFF',
+      hi: hiColor(over.accent || state.accent),
+      hiMode: a.hiMode || 'color',
+      outline: a.outline == null ? 2 : Number(a.outline),
+      pos: a.pos || 'mid',
+      cy: over.cy
+    };
   }
 
-  /** 단어 강조 자막 한 장면을 그린다. yShift 로 밴드 캔버스에도 그릴 수 있다. */
-  function drawAutoSub(c, W, H, sg, active, pop, yShift) {
+  function subBand(H, pos) {
+    var h = Math.round(H * 0.30);
+    var c = SUB_POS[pos || (state.as && state.as.pos) || 'mid'] || 0.71;
+    return { y: clamp(Math.round(H * c - h / 2), 0, H - h), h: h };
+  }
+
+  /** 단어 강조 자막 한 장면을 그린다. yShift 로 밴드 캔버스에도 그릴 수 있다. st: subStyleNow() */
+  function drawAutoSub(c, W, H, sg, active, pop, yShift, st) {
     if (!sg || !sg.words || !sg.words.length) return;
+    st = st || subStyleNow();
     var s = W / 1080;
-    var scaleUser = (Number(state.titlePx) || 92) / 92;
-    var fs = Math.round((Number(SUBCFG.fontPx) || 90) * s * scaleUser);
-    var weight = fontWeight();
+    var fs = Math.round((Number(SUBCFG.fontPx) || 90) * s * st.scale);
+    var weight = st.weight;
     var maxW = W - Math.round(110 * s);
     var gap;
     var lines;
     for (var tries = 0; tries < 6; tries++) {
-      c.font = weight + ' ' + fs + 'px ' + fontCss();
+      c.font = weight + ' ' + fs + 'px ' + st.fam;
       gap = c.measureText(' ').width * 1.05;
       lines = [];
       var line = [], lw = 0;
@@ -2053,13 +2356,17 @@
       if (lines.length <= 2 && widest <= maxW) break;
       fs = Math.round(fs * 0.9);
     }
-    var band = subBand(H);
+    var band = subBand(H, st.pos);
     var lh = Math.round(fs * 1.22);
     var blockH = lines.length * lh;
-    var cy = band.y + band.h / 2 + (yShift || 0);
+    var cy = (st.cy != null ? st.cy : band.y + band.h / 2) + (yShift || 0);
     var top = cy - blockH / 2;
-    var hi = hiColor();
-    var activeScale = Number(SUBCFG.activeScale) || 1.1;
+    var hi = st.hi;
+    var mode = st.hiMode;
+    var activeScale = mode === 'none' ? 1 : (mode === 'box' ? 1.04 : (Number(SUBCFG.activeScale) || 1.1));
+    var olw = Math.round(fs * (OUTLINE_W[st.outline] || 0));
+    /* 어두운 글자색이면 흰 외곽선, 밝으면 검정 외곽선 */
+    var olc = lumOf(st.color) < 0.45 ? 'rgba(255,255,255,0.96)' : 'rgba(6,8,14,0.96)';
 
     c.save();
     c.textBaseline = 'middle';
@@ -2072,27 +2379,178 @@
       var x = (W - l.w) / 2;
       var y = top + li * lh + lh / 2;
       l.items.forEach(function (it) {
-        var isOn = it.i === active;
+        var isOn = it.i === active && mode !== 'none';
         var cx = x + it.w / 2;
         c.save();
         if (isOn && activeScale !== 1) {
           c.translate(cx, y); c.scale(activeScale, activeScale); c.translate(-cx, -y);
         }
-        /* 그림자 → 두꺼운 외곽선 → 채우기 */
-        c.shadowColor = 'rgba(0,0,0,0.45)';
-        c.shadowBlur = Math.round(fs * 0.18);
+        if (isOn && mode === 'box') {
+          /* 형광 박스: 말하는 단어 뒤에 강조색 박스 + 대비 글자 */
+          var px = Math.round(fs * 0.16), ph = Math.round(fs * 1.16);
+          c.shadowColor = 'rgba(0,0,0,0.35)';
+          c.shadowBlur = Math.round(fs * 0.14);
+          c.shadowOffsetY = Math.round(fs * 0.05);
+          c.fillStyle = hi;
+          roundRect(c, x - px, y - ph / 2, it.w + px * 2, ph, Math.round(fs * 0.2));
+          c.fill();
+          c.shadowColor = 'transparent';
+          c.fillStyle = inkOn(hi);
+          c.fillText(it.t, x, y);
+          c.restore();
+          x += it.w + gap;
+          return;
+        }
+        /* 그림자 → 외곽선 → 채우기 */
+        c.shadowColor = 'rgba(0,0,0,' + (olw ? 0.45 : 0.7) + ')';
+        c.shadowBlur = Math.round(fs * (olw ? 0.18 : 0.12));
         c.shadowOffsetY = Math.round(fs * 0.06);
-        c.lineWidth = Math.round(fs * 0.2);
-        c.strokeStyle = 'rgba(6,8,14,0.96)';
-        c.strokeText(it.t, x, y);
-        c.shadowColor = 'transparent';
-        c.fillStyle = isOn ? hi : '#FFFFFF';
+        if (olw) {
+          c.lineWidth = olw;
+          c.strokeStyle = olc;
+          c.strokeText(it.t, x, y);
+          c.shadowColor = 'transparent';
+        }
+        c.fillStyle = isOn ? hi : st.color;
         c.fillText(it.t, x, y);
         c.restore();
         x += it.w + gap;
       });
     });
     c.restore();
+  }
+
+  /** 디자인 프리셋 카드의 작은 미리보기 */
+  function renderSubPresets() {
+    var box = $('edSubPreset');
+    if (!box) return;
+    if (!box.getAttribute('data-built')) {
+      box.innerHTML = SUB_PRESETS.map(function (p) {
+        return '<button type="button" class="sx-preset" data-subpreset="' + p.key + '">' +
+          '<canvas width="300" height="132" aria-hidden="true"></canvas>' +
+          '<b>' + esc(p.name) + '</b><i>' + esc(p.desc) + '</i></button>';
+      }).join('');
+      box.setAttribute('data-built', '1');
+    }
+    Array.prototype.forEach.call(box.querySelectorAll('[data-subpreset]'), function (b) {
+      var p = SUB_PRESETS.filter(function (x) { return x.key === b.getAttribute('data-subpreset'); })[0];
+      b.classList.toggle('on', state.as.preset === p.key);
+      var cv = b.querySelector('canvas');
+      var cc = cv.getContext('2d');
+      var g = cc.createLinearGradient(0, 0, 300, 132);
+      g.addColorStop(0, '#3B4A5E'); g.addColorStop(1, '#1B2433');
+      cc.fillStyle = g;
+      cc.fillRect(0, 0, 300, 132);
+      var seg = { words: [{ w: '이렇게' }, { w: '보여요' }] };
+      drawAutoSub(cc, 300, 132, seg, 1, 1, 0, subStyleNow({ font: p.font, accent: p.accent, as: { scale: p.as.scale * 1.9, color: p.as.color, hiMode: p.as.hiMode, outline: p.as.outline }, cy: 66 }));
+    });
+  }
+
+  var SUBSTYLE_KEY = 'sd_substyle_v7';
+  function saveSubStyle() {
+    try {
+      root.localStorage.setItem(SUBSTYLE_KEY, JSON.stringify({ as: state.as, font: state.font, accent: state.accent, subMode: state.subMode, targetSec: state.targetSec }));
+    } catch (e) {}
+  }
+  function loadSubStyle() {
+    try {
+      var v = JSON.parse(root.localStorage.getItem(SUBSTYLE_KEY) || 'null');
+      if (!v) return;
+      if (v.as) for (var k in v.as) if (k in state.as) state.as[k] = v.as[k];
+      if (v.font && FONTS[v.font]) state.font = v.font;
+      if (v.accent && /^#[0-9a-f]{6}$/i.test(v.accent)) state.accent = v.accent;
+      if (v.subMode === 'auto' || v.subMode === 'manual' || v.subMode === 'off') state.subMode = v.subMode;
+      if (v.targetSec === 0 || [40, 50, 60].indexOf(v.targetSec) >= 0) state.targetSec = v.targetSec;
+    } catch (e) {}
+  }
+
+  function paintSubDesign() {
+    Array.prototype.forEach.call(doc.querySelectorAll('#edSubMode [data-submode]'), function (b) {
+      var on = b.getAttribute('data-submode') === state.subMode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    Array.prototype.forEach.call(doc.querySelectorAll('.sx-pane'), function (p) {
+      p.classList.toggle('on', p.getAttribute('data-pane') === state.subMode);
+    });
+    var sc = $('edSubScale');
+    if (sc) sc.value = String(Math.round(state.as.scale * 100));
+    var sv = $('edSubScaleVal');
+    if (sv) sv.textContent = Math.round(state.as.scale * 100) + '%';
+    Array.prototype.forEach.call(doc.querySelectorAll('#edSubColors [data-tcolor]'), function (b) {
+      b.classList.toggle('on', b.getAttribute('data-tcolor').toLowerCase() === String(state.as.color).toLowerCase());
+    });
+    var tc = $('edSubColor'); if (tc) tc.value = state.as.color;
+    Array.prototype.forEach.call(doc.querySelectorAll('#edHiMode [data-himode]'), function (b) {
+      b.classList.toggle('on', b.getAttribute('data-himode') === state.as.hiMode);
+    });
+    Array.prototype.forEach.call(doc.querySelectorAll('#edOutline [data-outline]'), function (b) {
+      b.classList.toggle('on', Number(b.getAttribute('data-outline')) === Number(state.as.outline));
+    });
+    Array.prototype.forEach.call(doc.querySelectorAll('#edSubPos [data-pos]'), function (b) {
+      b.classList.toggle('on', b.getAttribute('data-pos') === state.as.pos);
+    });
+    renderSubPresets();
+  }
+
+  /** 세부 조절을 바꾸면 프리셋 선택 표시는 '직접 조절'로 */
+  function subDesignChanged(keepPreset) {
+    if (!keepPreset) state.as.preset = '';
+    paintSubDesign();
+    saveSubStyle();
+    scheduleDraw();
+  }
+
+  function bindSubDesign() {
+    var modeBox = $('edSubMode');
+    if (modeBox) modeBox.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-submode]');
+      if (!b) return;
+      state.subMode = b.getAttribute('data-submode');
+      state.autoSub = state.subMode === 'auto';
+      paintSubDesign(); saveSubStyle(); scheduleDraw();
+    });
+    var pre = $('edSubPreset');
+    if (pre) pre.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-subpreset]');
+      if (!b) return;
+      var p = SUB_PRESETS.filter(function (x) { return x.key === b.getAttribute('data-subpreset'); })[0];
+      if (!p) return;
+      state.as.preset = p.key;
+      for (var k in p.as) state.as[k] = p.as[k];
+      state.font = p.font;
+      state.accent = p.accent;
+      paintInputs();
+      ensureFonts().then(function () { renderSubPresets(); scheduleDraw(); });
+      subDesignChanged(true);
+    });
+    var sc = $('edSubScale');
+    if (sc) sc.addEventListener('input', function () {
+      state.as.scale = clamp(Number(sc.value) / 100, 0.6, 1.5);
+      subDesignChanged();
+    });
+    var cols = $('edSubColors');
+    if (cols) cols.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-tcolor]');
+      if (!b) return;
+      state.as.color = b.getAttribute('data-tcolor');
+      subDesignChanged();
+    });
+    var tc = $('edSubColor');
+    if (tc) tc.addEventListener('input', function () { state.as.color = tc.value; subDesignChanged(); });
+    var seg = function (id, attr, key, num) {
+      var box = $(id);
+      if (box) box.addEventListener('click', function (e) {
+        var b = e.target.closest('[' + attr + ']');
+        if (!b) return;
+        var v = b.getAttribute(attr);
+        state.as[key] = num ? Number(v) : v;
+        subDesignChanged();
+      });
+    };
+    seg('edHiMode', 'data-himode', 'hiMode');
+    seg('edOutline', 'data-outline', 'outline', true);
+    seg('edSubPos', 'data-pos', 'pos');
   }
 
   /** 원본 초 → 결과 영상 초 (렌더 조각 기준). 잘린 구간이면 다음 조각 시작으로 붙인다. */
@@ -2311,7 +2769,9 @@
       if (!words.length) throw new Error('NO_WORDS');
       state.subs = { key: subsKey(), pieces: pieces, words: words, segs: buildSegments(words) };
       state.autoSub = true;
-      var sw = $('edAutoSubOn'); if (sw) sw.checked = true;
+      state.subMode = 'auto';
+      paintSubDesign();
+      renderBgm();
       if (typeof res.left === 'number') state.sttQuota = Object.assign({}, state.sttQuota || {}, { left: res.left, perDay: res.perDay, enabled: true });
       renderSttLeft();
       renderSubList();
@@ -2476,16 +2936,34 @@
       var vid = $('edVideo');
       if (!vid) return;
       state.start = Math.round(vid.currentTime * 10) / 10;
-      if (state.end <= state.start) state.end = Math.min(state.duration, state.start + 30);
+      if (state.targetSec) state.end = Math.min(state.duration, state.start + windowFor(state.targetSec));
+      else if (state.end <= state.start) state.end = Math.min(state.duration, state.start + 30);
       syncTimeInputs(); scheduleDraw();
     });
     var useEnd = $('edUseEnd');
     if (useEnd) useEnd.addEventListener('click', function () {
       var vid = $('edVideo');
       if (!vid) return;
+      if (state.targetSec) { state.targetSec = 0; paintTarget(); }
       state.end = Math.round(vid.currentTime * 10) / 10;
       if (state.end <= state.start + 0.5) state.start = Math.max(0, state.end - 5);
       syncTimeInputs(); scheduleDraw();
+    });
+
+    /* 완성 길이 목표 */
+    var tgt = $('edTargetSeg');
+    if (tgt) tgt.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-target]');
+      if (!b) return;
+      state.targetSec = Number(b.getAttribute('data-target')) || 0;
+      if (state.targetSec && state.duration && !state.timeline.length) {
+        state.end = Math.min(state.duration, Math.round((state.start + windowFor(state.targetSec)) * 10) / 10);
+        state.analysis = null;
+        syncTimeInputs();
+        scheduleDraw();
+      }
+      paintTarget();
+      updateMeta();
     });
 
     /* 타임라인 도구 */
@@ -2549,10 +3027,11 @@
     });
 
     var ti = $('edTitle');
-    if (ti) ti.addEventListener('input', function () { state.title = ti.value; scheduleDraw(); });
+    if (ti) ti.addEventListener('input', function () { state.title = ti.value; scheduleDraw(); bgmSoon(); });
     var cap = $('edCaption');
     if (cap) cap.addEventListener('input', function () {
       state.caption = cap.value;
+      bgmSoon();
       cap.style.height = 'auto';
       cap.style.height = Math.min(120, cap.scrollHeight + 4) + 'px';
       scheduleDraw();
@@ -2563,11 +3042,13 @@
       var b = e.target.closest('button[data-color]');
       if (!b) return;
       state.accent = b.getAttribute('data-color');
+      state.as.preset = '';
+      saveSubStyle();
       paintInputs(); scheduleDraw();
     });
     var col = $('edColor');
     if (col) col.addEventListener('input', function () {
-      state.accent = col.value; paintInputs(); scheduleDraw();
+      state.accent = col.value; state.as.preset = ''; saveSubStyle(); paintInputs(); scheduleDraw();
     });
 
     /* 자막 폰트·크기·모양 */
@@ -2578,6 +3059,8 @@
       var b = e.target.closest('button[data-font]');
       if (!b) return;
       state.font = b.getAttribute('data-font');
+      state.as.preset = '';
+      saveSubStyle();
       paintInputs();
       ensureFonts().then(scheduleDraw);
       scheduleDraw();
@@ -2674,8 +3157,10 @@
       if (!ff.loaded) await ff.load(function (stage) { setProgress(6, stage, ''); });
       var inName = await writeInput(ff);
       setProgress(30, '무음 구간 분석 중…', '');
-      var an = await analyzeSegment(ff, inName, state.start, dur);
-      state.analysis = an;
+      var an = await fitAndAnalyze(ff, inName, function (r) {
+        if (r) setProgress(30 + r * 10, '목표 ' + state.targetSec + '초에 맞춰 구간을 늘리는 중…', '');
+      });
+      dur = state.end - state.start;
       var keeps = (an.keeps && an.keeps.length) ? an.keeps : [{ s: 0, e: dur }];
       state.timeline = keeps.map(function (k, i) {
         return {
@@ -2684,7 +3169,7 @@
           role: i === 0 ? 'hook' : 'body',
           label: ''
         };
-      }).slice(0, 14);
+      }).slice(0, 30);
       renderTimeline();
       updateMeta();
       scheduleDraw();
@@ -2725,11 +3210,20 @@
     state.jumpCut = true;
     state.dynZoom = true;
     state.progressBar = true;
+    loadSubStyle();
+    state.autoSub = state.subMode === 'auto';
     bind();
+    bindSubDesign();
     paintInputs();
     renderTimeline();
     updateMeta();
     ensureFonts().then(scheduleDraw);
+    /* 프리셋 미리보기에 쓰는 다른 폰트도 받아 두고 다시 그린다 */
+    if (doc.fonts && doc.fonts.load) {
+      Promise.all(['900 40px "Noto Sans KR"', '400 40px "Black Han Sans"', '800 40px Pretendard'].map(function (f) {
+        return doc.fonts.load(f).catch(function () {});
+      })).then(function () { renderSubPresets(); scheduleDraw(); });
+    }
     drawPreview();
   }
 
@@ -2754,6 +3248,9 @@
     bgmTrack: bgmTrack,
     pieces: piecesNow,
     hasAutoSubs: hasAutoSubs,
+    subStyle: function () { return subStyleNow(); },
+    subMode: function () { return state.subMode; },
+    targetSec: function () { return state.timeline.length ? 0 : (Number(state.targetSec) || 0); },
     _generate: generate,
     _timeline: function () { return piecesNow(); },
     _total: totalDur,
@@ -2761,6 +3258,8 @@
     _setWords: function (words) {
       state.subs = { key: subsKey(), pieces: null, words: words, segs: buildSegments(words) };
       state.autoSub = true;
+      state.subMode = 'auto';
+      paintSubDesign();
       renderSubList(); scheduleDraw();
       return state.subs.segs.length;
     },

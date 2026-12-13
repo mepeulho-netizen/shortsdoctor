@@ -7,7 +7,7 @@
 window.SD_CONFIG = {
   SERVICE_NAME: '쇼츠닥터',
   SERVICE_EN: 'ShortsDoctor',
-  VERSION: '6.1.0',
+  VERSION: '7.0.0',
 
   /* ------------------------------------------------------------------
      1) Google Apps Script 웹앱 URL
@@ -184,6 +184,9 @@ window.SD_CONFIG = {
       system:     { label: '시스템 고딕', family: '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif', weight: '800' }
     },
 
+    /* ---- v7 완성 길이 목표(초) — 무음을 자른 뒤 이 길이가 되도록 끝 시간을 자동으로 맞춥니다. 0 = 구간 그대로 ---- */
+    targetSec: 50,
+
     /* ---- v6.1 PC 워커 (worker/start.bat) — 이 PC 의 FFmpeg 로 고화질 렌더 ---- */
     pcWorker: {
       url: 'http://127.0.0.1:8787'
@@ -203,11 +206,16 @@ window.SD_CONFIG = {
 
     /* ---- v5 BGM: 직접 합성한 CC0 트랙 (assets/audio) ---- */
     bgmVolume: 0.25,          // 기본 볼륨(0~1)
+    /* 기본 4곡 + assets/js/bgm-catalog.js 의 라이브러리 곡(tools/make_bgm.py 로 합성)을 합쳐 씁니다 */
     bgmTracks: [
-      { key: 'lofi',     name: '잔잔한 로파이',     desc: '차분한 정보·브이로그',   bpm: 76,  file: 'assets/audio/bgm-lofi.m4a' },
-      { key: 'tension',  name: '텐션 업 비트',      desc: '빠른 정보·리스트',       bpm: 124, file: 'assets/audio/bgm-tension.m4a' },
-      { key: 'acoustic', name: '브이로그 어쿠스틱', desc: '일상·감성·후기',         bpm: 92,  file: 'assets/audio/bgm-acoustic.m4a' },
-      { key: 'news',     name: '뉴스 정보 텐션',    desc: '분석·이슈·비교',         bpm: 104, file: 'assets/audio/bgm-news.m4a' }
+      { key: 'lofi',     name: '잔잔한 로파이',     desc: '차분한 정보·브이로그',   bpm: 76,  file: 'assets/audio/bgm-lofi.m4a',
+        genre: 'lofi', energy: 2, moods: ['잔잔', '감성'], tags: ['정보', '브이로그', '공부', '일상'] },
+      { key: 'tension',  name: '텐션 업 비트',      desc: '빠른 정보·리스트',       bpm: 124, file: 'assets/audio/bgm-tension.m4a',
+        genre: 'house', energy: 4, moods: ['텐션', '신나는'], tags: ['정보', '꿀팁', '비교', '언박싱'] },
+      { key: 'acoustic', name: '브이로그 어쿠스틱', desc: '일상·감성·후기',         bpm: 92,  file: 'assets/audio/bgm-acoustic.m4a',
+        genre: 'acoustic', energy: 3, moods: ['따뜻', '감성'], tags: ['브이로그', '일상', '후기', '요리'] },
+      { key: 'news',     name: '뉴스 정보 텐션',    desc: '분석·이슈·비교',         bpm: 104, file: 'assets/audio/bgm-news.m4a',
+        genre: 'news', energy: 3, moods: ['정보', '집중'], tags: ['뉴스', '분석', '이슈', '비교', '경제'] }
     ]
   },
 
