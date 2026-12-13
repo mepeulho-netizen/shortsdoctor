@@ -46,6 +46,22 @@ self.onmessage = async function (ev) {
       core.FS.writeFile(m.path, m.data);
       post({ id: id, type: 'ok', data: true });
 
+    } else if (m.type === 'mount') {
+      /* 대용량 원본: 파일을 wasm 메모리로 복사하지 않고 WORKERFS 로 '빌려 읽기'.
+         ffmpeg 가 필요한 바이트만 File 에서 직접 읽으므로 수 GB 원본도 열 수 있다. */
+      if (!core) throw new Error('ffmpeg core is not loaded');
+      var FS = core.FS;
+      if (!FS.filesystems || !FS.filesystems.WORKERFS) throw new Error('WORKERFS_UNAVAILABLE');
+      var mp = '/src';
+      try { FS.unmount(mp); } catch (e) { /* 처음이면 무시 */ }
+      try { FS.mkdir(mp); } catch (e) { /* 이미 있으면 무시 */ }
+      FS.mount(FS.filesystems.WORKERFS, { files: [m.file] }, mp);
+      post({ id: id, type: 'ok', data: mp + '/' + m.file.name });
+
+    } else if (m.type === 'unmount') {
+      if (core) { try { core.FS.unmount('/src'); } catch (e) { /* 없으면 무시 */ } }
+      post({ id: id, type: 'ok', data: true });
+
     } else if (m.type === 'read') {
       if (!core) throw new Error('ffmpeg core is not loaded');
       var out = core.FS.readFile(m.path, m.encoding ? { encoding: m.encoding } : undefined);

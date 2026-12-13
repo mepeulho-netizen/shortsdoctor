@@ -1,0 +1,31 @@
+{
+  "host": "127.0.0.1",
+  "port": 8787,
+  "allowedOrigins": [
+    "https://mepeulho-netizen.github.io",
+    "http://127.0.0.1:8100",
+    "http://localhost:8100"
+  ],
+  "ffmpeg": "",
+  "ffprobe": "",
+  "dataDir": "data",
+  "outputDir": "output",
+  "keepDays": 3,
+  "render": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "encoder": "libx264",
+    "preset": "slow",
+    "crf": 18,
+    "audioBitrate": "192k",
+    "loudnorm": true
+  },
+  "whisper": {
+    "model": "large-v3-turbo",
+    "device": "cpu",
+    "computeType": "int8",
+    "language": "ko",
+    "threads": 0
+  }
+}

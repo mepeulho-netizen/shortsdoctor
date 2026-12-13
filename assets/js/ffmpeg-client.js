@@ -110,6 +110,15 @@
     return this._send({ type: 'write', path: path, data: buf }, [buf.buffer]);
   };
 
+  /** File/Blob 을 복사 없이 워커 파일시스템에 연결하고, ffmpeg 에서 쓸 경로를 돌려준다. */
+  Client.prototype.mountFile = function (file) {
+    return this._send({ type: 'mount', file: file });
+  };
+
+  Client.prototype.unmountFile = function () {
+    return this._send({ type: 'unmount' });
+  };
+
   Client.prototype.readFile = function (path) {
     return this._send({ type: 'read', path: path });
   };

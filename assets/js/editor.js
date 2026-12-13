@@ -127,6 +127,9 @@
   }
   function evenN(v) { return Math.max(2, Math.round(v / 2) * 2); }
   function fmtTempo(t) { return (Math.round((Number(t) || 1) * 100) / 100).toFixed(1) + 'x'; }
+  /* 통째로 복사하는 예전 방식은 이 크기를 넘으면 메모리 부족이 나므로 막는다 */
+  var BIG_COPY_LIMIT = 1100 * 1024 * 1024;
+
   function readFileBuffer(file) {
     return new Promise(function (resolve, reject) {
       var fr = new FileReader();
@@ -781,8 +784,8 @@
     $('edFileName').textContent = name;
     $('edFileMeta').textContent = mb(file.size) + ' · ' + (file.type || 'video');
 
-    var done = function () {
-      resolveDuration(vid, function (dur) {
+    state.noPreview = false;
+    var applyDuration = function (dur) {
         state.duration = dur;
         if (!state.duration) {
           showError('영상 정보를 읽지 못했습니다', '이 브라우저가 지원하지 않는 형식일 수 있습니다. MP4(H.264)로 변환해 다시 올려 주세요.', '');
@@ -810,15 +813,48 @@
         $('edGen').disabled = false;
         renderSttLeft();
         scheduleDraw();
-      });
+        if (root.SD_WORKER) root.SD_WORKER.onFile(file);
     };
+    var done = function () { resolveDuration(vid, applyDuration); };
 
     if (vid.readyState >= 1) done();
     else {
       vid.addEventListener('loadedmetadata', done, { once: true });
       vid.addEventListener('error', function () {
-        showError('영상을 열지 못했습니다', 'MP4(H.264) 또는 WebM 으로 다시 시도해 주세요. 아이폰 촬영본(HEVC .mov)은 사파리에서 열어 주세요.', '');
+        if (state.file !== file) return;
+        /* 카메라 원본(소니 XAVC 등 PCM 오디오 MP4)은 크롬이 재생하지 못한다.
+           변환 엔진으로 길이만 읽어 편집·렌더는 그대로 진행한다. */
+        probeDuration(file).then(function (d) {
+          if (state.file !== file) return;
+          if (d > 0) {
+            state.noPreview = true;
+            toast('이 영상은 브라우저 미리보기가 안 되는 카메라 원본입니다. 구간을 숫자로 정하면 렌더는 됩니다.', 'info');
+            applyDuration(d);
+          } else {
+            showError('영상을 열지 못했습니다', 'MP4(H.264) 또는 WebM 으로 다시 시도해 주세요. 아이폰 촬영본(HEVC .mov)은 사파리에서 열어 주세요.', '');
+          }
+        });
       }, { once: true });
+    }
+  }
+
+  /** 브라우저가 재생 못 하는 원본의 길이를 ffmpeg 로그(Duration:)에서 읽는다. 실패하면 0. */
+  async function probeDuration(file) {
+    try {
+      var ff = state.ff;
+      if (!ff) { ff = state.ff = new root.SD_FF.Client(workerURL()); ff.onLog = onFFLog; }
+      if (!ff.loaded) await ff.load(function () {});
+      var prev = state.file; state.file = file;
+      var path = await writeInput(ff);
+      state.file = prev;
+      state.ffLogs = [];
+      try { await ff.exec(['-hide_banner', '-i', path]); } catch (e) { /* 출력이 없어 항상 실패 — 로그만 쓴다 */ }
+      var txt = (state.ffLogs || []).join('\n');
+      var m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(txt);
+      if (!m) return 0;
+      return (+m[1]) * 3600 + (+m[2]) * 60 + parseFloat(m[3]);
+    } catch (e) {
+      return 0;
     }
   }
 
@@ -882,7 +918,8 @@
   /* ------------------------------------------------------------------ */
   /* 오버레이 PNG                                                        */
   /* ------------------------------------------------------------------ */
-  function makeOverlayBlob(W, H) {
+  function makeOverlayBlob(W, H, opts) {
+    opts = opts || {};
     var c = doc.createElement('canvas');
     c.width = W; c.height = H;
     var cc = c.getContext('2d');
@@ -890,7 +927,7 @@
     drawTextLayer(cc, W, H, {
       on: state.subOn,
       title: state.title,
-      caption: hasAutoSubs() ? '' : state.caption,
+      caption: (hasAutoSubs() || opts.noCaption) ? '' : state.caption,
       accent: state.accent,
       font: state.font,
       weight: fontWeight(),
@@ -1362,10 +1399,7 @@
       }
 
       setProgress(11, '영상 파일 준비 중…', '');
-      var buf = await readFileBuffer(state.file);
-      var ext = (state.file.name.match(/\.[a-z0-9]+$/i) || ['.mp4'])[0].toLowerCase();
-      var inName = 'in' + (/^\.(mp4|m4v|mov|webm|mkv|avi)$/.test(ext) ? ext : '.mp4');
-      await ff.writeFile(inName, buf);
+      var inName = await writeInput(ff);
 
       var seek = Math.max(0, Math.floor(Math.min.apply(null, basePieces.map(function (p) { return p.s; })) * 10) / 10);
 
@@ -1875,9 +1909,21 @@
   }
 
   async function writeInput(ff) {
-    var buf = await readFileBuffer(state.file);
     var ext = (state.file.name.match(/\.[a-z0-9]+$/i) || ['.mp4'])[0].toLowerCase();
-    var inName = 'in' + (/^\.(mp4|m4v|mov|webm|mkv|avi)$/.test(ext) ? ext : '.mp4');
+    ext = /^\.(mp4|m4v|mov|webm|mkv|avi)$/.test(ext) ? ext : '.mp4';
+    /* 1순위: 복사 없이 연결(WORKERFS) — 카메라 원본 수 GB 도 메모리를 거의 안 쓴다 */
+    if (ff.mountFile) {
+      try {
+        var named = new File([state.file], 'src' + ext, { type: state.file.type || 'video/mp4' });
+        return await ff.mountFile(named);
+      } catch (e) {
+        if (root.console) root.console.warn('[editor] WORKERFS mount 실패, 복사 방식으로 진행', e);
+      }
+    }
+    /* 2순위(예전 방식): 통째로 복사 — 큰 파일은 메모리 부족이 나므로 미리 막는다 */
+    if (state.file.size > BIG_COPY_LIMIT) throw new Error('FILE_TOO_BIG_FOR_COPY');
+    var buf = await readFileBuffer(state.file);
+    var inName = 'in' + ext;
     await ff.writeFile(inName, buf);
     return inName;
   }
@@ -2626,10 +2672,7 @@
         ff.onLog = onFFLog;
       }
       if (!ff.loaded) await ff.load(function (stage) { setProgress(6, stage, ''); });
-      var buf = await readFileBuffer(state.file);
-      var ext = (state.file.name.match(/\.[a-z0-9]+$/i) || ['.mp4'])[0].toLowerCase();
-      var inName = 'in' + (/^\.(mp4|m4v|mov|webm|mkv|avi)$/.test(ext) ? ext : '.mp4');
-      await ff.writeFile(inName, buf);
+      var inName = await writeInput(ff);
       setProgress(30, '무음 구간 분석 중…', '');
       var an = await analyzeSegment(ff, inName, state.start, dur);
       state.analysis = an;
@@ -2705,6 +2748,12 @@
     state: state,
     _draw: drawPreview,
     _makeOverlay: makeOverlayBlob,
+    /* PC 워커(assets/js/pcworker.js)가 쓰는 공개 도우미 */
+    makeOverlay: makeOverlayBlob,
+    makeBar: makeBarBlob,
+    bgmTrack: bgmTrack,
+    pieces: piecesNow,
+    hasAutoSubs: hasAutoSubs,
     _generate: generate,
     _timeline: function () { return piecesNow(); },
     _total: totalDur,

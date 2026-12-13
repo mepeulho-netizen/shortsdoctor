@@ -18,7 +18,7 @@
 <link rel="stylesheet" href="assets/css/v3.css?v=5.0.0">
 <link rel="stylesheet" href="assets/css/v4.css?v=5.0.0">
 <link rel="stylesheet" href="assets/css/v5.css?v=5.0.0">
-<link rel="stylesheet" href="assets/css/v6.css?v=6.0.0">
+<link rel="stylesheet" href="assets/css/v6.css?v=6.1.0">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -488,6 +488,51 @@
               <p class="ed-progress-note" id="edProgressNote"></p>
             </div>
             <div class="ed-error" id="edError" role="alert"></div>
+
+            <div class="ed-pcw" id="edPcw">
+              <div class="ed-pcw-head">
+                <span class="ed-pcw-dot"></span>
+                <b>🖥 PC 워커 고화질 렌더링</b>
+                <span class="ed-pcw-state" id="edPcwState">확인 중…</span>
+              </div>
+              <p class="ed-hint" id="edPcwHelp">
+                카메라 원본(4K·수 GB)은 이 PC의 워커로 뽑으면 훨씬 빠르고 선명합니다.
+                <b>worker/start.bat</b>을 실행하면 자동으로 연결됩니다.
+                크롬이 '로컬 네트워크 기기 접근'을 물으면 <b>허용</b>을 눌러 주세요.
+                <button type="button" class="ed-pcw-link" id="edPcwRetry">다시 확인</button>
+              </p>
+              <div id="edPcwOpts" style="display:none">
+                <div class="ed-pcw-row">
+                  <span>프레임</span>
+                  <div class="ed-seg ed-seg-sm" id="edPcwFps">
+                    <button type="button" data-v="30" class="on"><b>30fps</b></button>
+                    <button type="button" data-v="60"><b>60fps</b></button>
+                  </div>
+                </div>
+                <div class="ed-pcw-row">
+                  <span>컷 전환</span>
+                  <div class="ed-seg ed-seg-sm" id="edPcwTrans">
+                    <button type="button" data-v="none" class="on"><b>바로 컷</b></button>
+                    <button type="button" data-v="fade"><b>페이드</b></button>
+                    <button type="button" data-v="slide"><b>슬라이드</b></button>
+                  </div>
+                </div>
+                <label class="ed-pcw-check"><input type="checkbox" id="edPcwSubs" checked> 단어 강조 자동 자막 (PC에서 무료 음성 인식 · faster-whisper)</label>
+                <button type="button" class="ed-gen ed-pcw-btn" id="edPcwRun" disabled>PC 워커로 고화질 렌더링</button>
+                <button type="button" class="ed-pcw-link" id="edPcwCancel" style="display:none">취소</button>
+                <div class="ed-progress" id="edPcwProg">
+                  <div class="ed-progress-track"><div class="ed-progress-fill" id="edPcwFill"></div></div>
+                  <div class="ed-progress-txt"><span id="edPcwMsg">준비 중…</span><b id="edPcwPct">0%</b></div>
+                </div>
+                <p class="ed-pcw-err" id="edPcwErr" role="alert"></p>
+                <div class="ed-result" id="edPcwResult">
+                  <div class="ed-result-head"><h4>PC 워커 완성본</h4><span id="edPcwMeta"></span></div>
+                  <video id="edPcwVideo" controls playsinline loop></video>
+                  <div class="ed-actions"><a class="btn btn-primary" id="edPcwDownload" href="#">영상 저장 (MP4)</a></div>
+                  <p class="ed-hint" id="edPcwPath"></p>
+                </div>
+              </div>
+            </div>
             <div class="ed-result" id="edResult">
               <div class="ed-result-head">
                 <h4>완성된 쇼츠 MP4</h4>
@@ -669,7 +714,7 @@
   <div style="padding:40px;text-align:center;font-family:sans-serif">쇼츠닥터는 자바스크립트가 필요합니다. 브라우저 설정에서 자바스크립트를 켜 주세요.</div>
 </noscript>
 
-<script src="config.js?v=6.0.0"></script>
+<script src="config.js?v=6.1.0"></script>
 <script src="assets/js/samples.js?v=5.0.0"></script>
 <script src="assets/js/core.js?v=5.0.0"></script>
 <script src="assets/js/api.js?v=5.0.0"></script>
@@ -680,9 +725,10 @@
 <script src="assets/js/seeding.js?v=5.0.0"></script>
 <script src="assets/js/admin.js?v=5.0.1"></script>
 <script src="assets/js/report.js?v=5.0.0"></script>
-<script src="assets/js/ffmpeg-client.js?v=5.0.0"></script>
+<script src="assets/js/ffmpeg-client.js?v=6.1.0"></script>
 <script src="assets/js/style.js?v=5.0.0"></script>
-<script src="assets/js/editor.js?v=6.0.0"></script>
+<script src="assets/js/editor.js?v=6.1.0"></script>
+<script src="assets/js/pcworker.js?v=6.1.0"></script>
 <script src="assets/js/app.js?v=5.0.0"></script>
 </body>
 </html>

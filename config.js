@@ -7,7 +7,7 @@
 window.SD_CONFIG = {
   SERVICE_NAME: '쇼츠닥터',
   SERVICE_EN: 'ShortsDoctor',
-  VERSION: '6.0.0',
+  VERSION: '6.1.0',
 
   /* ------------------------------------------------------------------
      1) Google Apps Script 웹앱 URL
@@ -182,6 +182,11 @@ window.SD_CONFIG = {
       noto:       { label: 'Noto Sans KR', family: '"Noto Sans KR", "Pretendard", "Malgun Gothic", sans-serif', weight: '900' },
       black:      { label: '검은고딕', family: '"Black Han Sans", "Pretendard", sans-serif', weight: '400' },
       system:     { label: '시스템 고딕', family: '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif', weight: '800' }
+    },
+
+    /* ---- v6.1 PC 워커 (worker/start.bat) — 이 PC 의 FFmpeg 로 고화질 렌더 ---- */
+    pcWorker: {
+      url: 'http://127.0.0.1:8787'
     },
 
     /* ---- v6 자동 자막 (음성 인식 + 단어 강조) ----
