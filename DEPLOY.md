@@ -29,7 +29,7 @@ v4에서 브라우저 안에서 9:16 쇼츠 mp4를 직접 만드는 `쇼츠 자�
 |---|---|
 | `YT_API_KEY` | YouTube Data API v3 키 (값은 스크립트 속성 화면에서만 확인) |
 | `SHEET_ID` | `1r0ot813gke83Vwum9GUW0_QpNf83Psj5MJcPSKeeTIw` |
-| `ADMIN_KEY` | `sd-d8560c12` (사이트 `?admin=1`에서 서버 로그/리드/발굴채널 조회 시 입력) |
+| `ADMIN_KEY` | 관리자 키 (값은 스크립트 속성 화면 또는 `showAdminKey()` 로그에서만 확인. 문서·저장소에 적지 말 것). 교체는 `rotateAdminKey()` 실행 |
 
 ## 4. 시트 구조 (5탭)
 
@@ -74,7 +74,7 @@ POST(`Content-Type: text/plain`): `{type:'log'}` 진단로그, `{type:'lead'}` �
 ```
 web/
   index.html            탭(내 채널 진단 / 떡상 쇼츠 검색) + 검색 화면 + 성적표 버튼
-  config.js             API_BASE, ADMIN_KEY, TYPES, CTA, VERSION 2.0.0
+  config.js             API_BASE, TYPES, CTA, VERSION
   assets/css/style.css  기존 디자인
   assets/css/v2.css     탭·검색카드·댓글모달·히트맵·성적표 스타일
   assets/js/core.js     진단 알고리즘 + goldenTime/lengthBuckets/extractKeywords/viewRange
@@ -144,7 +144,7 @@ PREVIEW_PASS: '<4자리>',  // 접속 코드 (값은 저장소에 그대로 있�
 | `/exec?action=ping` | `version 3.0.0`, features에 `repurpose` 포함 |
 | `/exec?action=repurpose&v=…aVCkZMH5Rco` | 3컷 반환, 챕터 11개 인식, 45초 내외 분산 |
 | `/exec?action=pageprobe&id=…` | 페이지 702KB 수신 · 자막 트랙 6개 인식(단, timedtext 본문은 빈 응답) |
-| 라이브 사이트 잠금 | 코드 입력 전 잠금 화면만 표시 → 틀린 코드 오류 → `1128` 통과 후 정상 진입 |
+| 라이브 사이트 잠금 | 코드 입력 전 잠금 화면만 표시 → 틀린 코드 오류 → 올바른 코드 입력 후 정상 진입 |
 | 라이브 3컷 화면 | CUT 1~3 카드·구간 링크·복사 버튼·업셀 카드 렌더 확인 |
 
 **자막 실패 원인**: Apps Script가 유튜브 페이지는 받지만(702KB), `timedtext` 본문은 빈 문자열로 돌아옵니다(2025년 이후 유튜브의 PO 토큰 요구).
@@ -156,7 +156,7 @@ PREVIEW_PASS: '<4자리>',  // 접속 코드 (값은 저장소에 그대로 있�
 2. **`@taewonppa` 핸들은 없음**: 태원빠는 커스텀 핸들이 없어 `youtube.com/channel/UCgil4B6Ag7wC9j0nXLPEhpQ`로 입력해야 합니다.
 3. **검색은 공개 엔드포인트**: `action=search`는 누구나 호출할 수 있어 하루 10,000유닛을 소진시킬 수 있습니다. 필요하면 `search`에 간단한 토큰(`?k=`)이나 호출 제한을 붙이세요.
 4. **공개 연락처는 사이트에 노출하지 않음**: 검색 결과 화면에는 이메일/인스타를 표시하지 않고 `발굴채널`(관리자 전용)에만 저장합니다.
-5. **관리자 화면**: `?admin=1` → 로컬 비밀번호 `sd-admin-2026`(config.js) → 서버 데이터는 `ADMIN_KEY`(`sd-d8560c12`)를 따로 입력.
+5. **관리자 화면**: `?admin=1` → 서버 `ADMIN_KEY` 입력(서버가 직접 검증). 2026-12-13 부터 config.js 에는 관리자 비밀번호를 두지 않습니다.
 6. **API 키 교체**: Cloud 콘솔 `shortsdoctor` → 새 키 발급 후 스크립트 속성 `YT_API_KEY`만 갱신.
 7. **GitHub 연결**: `needs_reauth` 상태라 이번에도 브라우저 GitHub 웹 업로드로 커밋했습니다(12커밋). CLI 푸시를 쓰려면 재인증 필요.
 
@@ -264,7 +264,7 @@ FFmpeg `drawtext` 는 폰트·한글 조합에서 깨지므로 쓰지 않습니�
 | 기존 회귀 `tests/e2e_v3_5.py` | **46/46 통과** (아래 12-7 수정 반영) |
 | 실서버 720×1280 · 10초 컷 | 생성 성공 — `720×1280 · 00:10.0 · 0.9MB · 29.2초 소요`(엔진 첫 다운로드 포함), 다운로드 936,682바이트, 프레임 육안 확인(한글 제목·자막 선명, 위아래 블러) |
 | 실서버 1080×1920 · 5초 컷 (`tests/live_v4_check.py`) | 생성 성공 — `1080×1920 · 00:05.0 · 0.9MB · 23.9초 소요`, 다운로드 950,226바이트, **콘솔 에러 0건** |
-| 잠금 게이트 | 새 브라우저 컨텍스트에서 잠금 화면 표시 → `1128` 입력 → 통과 확인 |
+| 잠금 게이트 | 새 브라우저 컨텍스트에서 잠금 화면 표시 → 접속 코드 입력 → 통과 확인 |
 | 3컷 → 편집 | 실서버에서 CUT 2 클릭 → `03:13 ~ 03:48`·제목 `드라이 · 이건 알고 가야 합니다`·후킹 `지금부터 35초, 드라이만 보세요.` 자동 입력, 원본 롱폼 링크 표시 |
 | 세로 꽉 채우기 | 720×1280 · 3초 렌더 성공(438KB), 중앙 크롭 프레임 확인 |
 | 속도(참고) | 720p 5초 ≈ 6초, 720p 10초 ≈ 12초, 1080p 5초 ≈ 10초(엔진 로드 후, 이 검증환경 기준) |
@@ -292,7 +292,7 @@ FFmpeg `drawtext` 는 폰트·한글 조합에서 깨지므로 쓰지 않습니�
 | 쇼츠 텐션 배속 | `#edTempo` | 1.1x | 1.0 / 1.1 / 1.2 (setpts + atempo) |
 
 `config.js` `VERSION 4.5.0`, 에셋 캐시 갱신용 `?v=4.5.0`, 설정은 `EDIT.jumpCut / EDIT.zoom / EDIT.tempo / EDIT.progressBar`.
-`PREVIEW_LOCK: true` · `PREVIEW_PASS: '1128'` 은 그대로입니다.
+`PREVIEW_LOCK: true` · `PREVIEW_PASS` 는 그대로입니다(공개 JS 라 보안 장치는 아님).
 
 ### 13-2. 무음 점프컷 동작 방식
 - **선택 구간만** 16kHz 모노 WAV 로 뽑아 분석합니다(`-ss {start} -t {dur} -i in -vn -ac 1 -ar 16000 -c:a pcm_s16le sd_snd.wav`).

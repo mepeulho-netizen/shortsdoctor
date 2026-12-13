@@ -90,7 +90,7 @@ function setup() {
   agency.getRange(2, 11, Math.max(agency.getMaxRows() - 1, 1), 1).setDataValidation(arule);
 
   if (!PROP.getProperty('ADMIN_KEY')) {
-    var key = 'sd-' + Utilities.getUuid().slice(0, 8);
+    var key = newAdminKey_();
     PROP.setProperty('ADMIN_KEY', key);
     Logger.log('관리자 키가 생성되었습니다: ' + key + ' (스크립트 속성 ADMIN_KEY)');
   }
@@ -1120,6 +1120,19 @@ function nowStr_() {
 }
 function todayStr_() {
   return Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
+}
+
+/* 관리자 키 교체 (편집기에서 실행) — 기존 키는 즉시 무효가 된다.
+   새 키는 실행 로그에만 한 번 표시되니 비밀번호 관리자 등에 따로 보관할 것.
+   키 값은 저장소·문서·config.js 에 절대 적지 않는다. */
+function rotateAdminKey() {
+  var key = newAdminKey_();
+  PROP.setProperty('ADMIN_KEY', key);
+  Logger.log('새 관리자 키: ' + key + '  (이전 키는 더 이상 동작하지 않습니다)');
+  return '교체 완료 — 실행 로그에서 새 키를 확인하세요.';
+}
+function newAdminKey_() {
+  return 'sd-' + Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
 }
 
 /* 관리자 키 확인용 (편집기에서 실행) */

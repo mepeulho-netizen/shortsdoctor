@@ -43,8 +43,8 @@ cd web && python3 -m http.server 8100
 상세 절차·오류 대응·운영 플레이북은 **`downloads/쇼츠닥터_상용화_퍼널_및_운영매뉴얼.hwpx`(PDF 동봉)** 에 있습니다.
 
 ## 관리자
-- `?admin=1` → `config.js` 의 `ADMIN_KEY` 입력 → 리드DB / 진단로그 조회, 검색, **CSV 다운로드**
-- 서버 데이터는 `?admin=1` 화면에서 "서버 관리자 키 입력" 후 불러옵니다 (Apps Script `ADMIN_KEY`).
+- `?admin=1` → Apps Script 스크립트 속성의 `ADMIN_KEY` 입력(서버가 직접 검증) → 리드DB / 진단로그 조회, 검색, **CSV 다운로드**
+- 관리자 키는 `config.js`·문서·저장소에 절대 적지 않습니다. 교체는 Apps Script 편집기에서 `rotateAdminKey()` 실행.
 
 ## 테스트
 ```bash

@@ -10,12 +10,11 @@
   var S = root.SD_STORE;
   var UI = root.SD_UI;
 
-  var ADMIN_SESSION = 'sd_admin_ok';
-  var st = { tab: 'leads', q: '', serverKey: '', serverLeads: null, serverLogs: null, serverDisc: null, serverAgencies: null, error: '' };
+  /* 관리자 잠금은 서버(Apps Script ADMIN_KEY)가 직접 검증한다.
+     공개 JS 에는 어떤 비밀값도 두지 않으며, 키는 이 탭의 메모리에만 보관한다(새로고침 시 다시 입력). */
+  var st = { tab: 'leads', q: '', serverKey: '', verified: false, serverLeads: null, serverLogs: null, serverDisc: null, serverAgencies: null, error: '' };
 
-  function isOk() {
-    try { return root.sessionStorage.getItem(ADMIN_SESSION) === '1'; } catch (e) { return false; }
-  }
+  function isOk() { return st.verified && !!st.serverKey; }
   function esc(s) { return UI.esc(s); }
   function fmtTs(iso) {
     var d = new Date(iso);
@@ -30,22 +29,33 @@
       '<div class="state-card" style="margin:40px auto">' +
         '<div class="state-icon" style="background:#EAF0FA;color:#2E5AAC"><svg width="26" height="26" aria-hidden="true"><use href="#i-lock"/></svg></div>' +
         '<h2>관리자 확인</h2>' +
-        '<p>수집된 리드와 진단로그를 보려면 비밀번호를 입력하세요.</p>' +
+        '<p>수집된 리드와 진단로그를 보려면 서버 관리자 키를 입력하세요.</p>' +
         '<div style="margin-top:18px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap">' +
-          '<input id="adminPw" type="password" placeholder="비밀번호" style="height:46px;border:1px solid #C9D4E2;border-radius:11px;padding:0 14px;min-width:220px">' +
+          '<input id="adminPw" type="password" placeholder="관리자 키" autocomplete="off" style="height:46px;border:1px solid #C9D4E2;border-radius:11px;padding:0 14px;min-width:220px">' +
           '<button type="button" class="btn btn-primary" id="adminGo">들어가기</button>' +
         '</div>' +
-        '<p class="side-note" style="font-size:12px;color:#8A99AC;margin-top:12px">config.js 의 ADMIN_KEY 값과 비교합니다. 서버 데이터는 Apps Script 의 ADMIN_KEY 가 따로 보호합니다.</p>' +
+        '<p class="side-note" style="font-size:12px;color:#8A99AC;margin-top:12px">Apps Script 스크립트 속성의 ADMIN_KEY 를 서버가 직접 확인합니다. 키는 이 탭에만 잠시 보관됩니다.</p>' +
         '<p id="adminPwMsg" style="color:#B42318;font-size:13px;font-weight:600;margin-top:10px"></p>' +
       '</div>';
+    var busy = false;
     var go = function () {
-      var v = doc.getElementById('adminPw').value;
-      if (v === (CFG.ADMIN_KEY || '')) {
-        try { root.sessionStorage.setItem(ADMIN_SESSION, '1'); } catch (e) {}
-        render(host);
-      } else {
-        doc.getElementById('adminPwMsg').textContent = '비밀번호가 맞지 않습니다.';
-      }
+      if (busy) return;
+      var v = doc.getElementById('adminPw').value.trim();
+      var msg = doc.getElementById('adminPwMsg');
+      if (!v) { msg.textContent = '관리자 키를 입력하세요.'; return; }
+      if (!S.serverUrl()) { msg.textContent = '서버가 연결되지 않았습니다. config.js 의 API_BASE 를 확인하세요.'; return; }
+      busy = true;
+      msg.style.color = '#6B7B90';
+      msg.textContent = '확인 중…';
+      S.fetchServer(v, 'leads').then(function () {
+        st.serverKey = v;
+        st.verified = true;
+        loadServer(host);
+      }).catch(function (e) {
+        busy = false;
+        msg.style.color = '#B42318';
+        msg.textContent = (e && e.code === 'FORBIDDEN') ? '관리자 키가 맞지 않습니다.' : ((e && e.message) || '서버 확인에 실패했습니다.');
+      });
     };
     doc.getElementById('adminGo').addEventListener('click', go);
     doc.getElementById('adminPw').addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
