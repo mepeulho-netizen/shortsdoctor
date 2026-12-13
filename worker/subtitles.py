@@ -31,18 +31,21 @@ def load_model(cfg, root):
         return _MODEL
 
 
-def transcribe(cfg, root, wav_path, log=None):
-    """16kHz mono wav → [{w, s, e}] (초)."""
-    model = load_model(cfg, root)
-    w = cfg.get("whisper", {})
-    # PyAV 버전에 따라 파일 디코딩이 실패하는 경우가 있어, 16kHz mono wav 를 직접 읽어 넘긴다
+def read_wav(wav_path):
+    # PyAV 버전에 따라 파일 디코딩이 실패하는 경우가 있어, 16kHz mono wav 를 직접 읽는다
     import wave
     import numpy as np
     with wave.open(wav_path, "rb") as wf:
         pcm = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
-    audio = pcm.astype(np.float32) / 32768.0
-    if audio.size < 1600:
+    return pcm.astype(np.float32) / 32768.0
+
+
+def transcribe_audio(cfg, root, audio, offset=0.0):
+    """float32 16kHz 오디오 → 문장 목록 [{s, e, text, words:[{w,s,e}]}] (offset 을 더한 초)."""
+    if audio is None or audio.size < 1600:
         return []
+    model = load_model(cfg, root)
+    w = cfg.get("whisper", {})
     segments, info = model.transcribe(
         audio,
         language=w.get("language", "ko"),
@@ -52,25 +55,145 @@ def transcribe(cfg, root, wav_path, log=None):
         beam_size=5,
         condition_on_previous_text=False,
     )
-    words = []
+    out = []
     for seg in segments:
+        ws = []
         if seg.words:
             for x in seg.words:
                 t = (x.word or "").strip()
                 if t:
-                    words.append({"w": t, "s": float(x.start), "e": float(max(x.end, x.start + 0.05))})
+                    ws.append({"w": t, "s": offset + float(x.start), "e": offset + float(max(x.end, x.start + 0.05))})
         elif (seg.text or "").strip():
             # 단어 시각이 없으면 구간을 글자 수 비율로 나눈다
             toks = seg.text.strip().split()
             total = sum(len(k) for k in toks) or 1
-            t0 = float(seg.start)
-            span = float(seg.end) - t0
+            t0 = offset + float(seg.start)
+            span = float(seg.end) - float(seg.start)
             for k in toks:
                 d = span * len(k) / total
-                words.append({"w": k, "s": t0, "e": t0 + d})
+                ws.append({"w": k, "s": t0, "e": t0 + d})
                 t0 += d
+        if ws:
+            out.append({"s": ws[0]["s"], "e": ws[-1]["e"], "text": " ".join(x["w"] for x in ws), "words": ws})
+    return out
+
+
+def transcribe(cfg, root, wav_path, log=None):
+    """16kHz mono wav → 문장 목록 (transcribe_audio 참고)."""
+    sents = transcribe_audio(cfg, root, read_wav(wav_path))
     if log:
-        log("음성 인식: 단어 %d개" % len(words))
+        log("음성 인식: 문장 %d개, 단어 %d개" % (len(sents), sum(len(s["words"]) for s in sents)))
+    return sents
+
+
+# ---------------------------------------------------------------- 반복·NG 문장 정리
+def _norm(t):
+    return re.sub(r"[\s.,?!…~\"'“”‘’()\[\]-]+", "", t or "")
+
+
+def _sim(a, b):
+    from difflib import SequenceMatcher
+    if not a or not b:
+        return 0.0
+    return SequenceMatcher(None, a, b).ratio()
+
+
+def find_repeats(sents, window=4, max_gap=30.0, min_chars=4):
+    """같은 말을 다시 한 문장(앞 테이크)을 찾는다.
+    - 뒤 문장과 거의 같거나(유사도 0.75 이상)
+    - 뒤 문장의 앞부분을 말하다 끊긴 경우(말 더듬기·NG 시작)
+    반환: [(i, j)] — i 가 지울 후보(앞), j 가 남길 문장(뒤)."""
+    out = []
+    for i in range(len(sents)):
+        a = _norm(sents[i]["text"])
+        if len(a) < min_chars:
+            continue
+        for j in range(i + 1, min(len(sents), i + 1 + window)):
+            if sents[j]["s"] - sents[i]["e"] > max_gap:
+                break
+            b = _norm(sents[j]["text"])
+            if len(b) < min_chars:
+                continue
+            if _sim(a, b) >= 0.75 or (len(a) <= len(b) and b.startswith(a[: max(min_chars, int(len(a) * 0.8))]) and _sim(a, b[: len(a)]) >= 0.8):
+                out.append((i, j))
+                break
+    return out
+
+
+def dedupe(cfg, root, audio, sents, log=None):
+    """반복 문장 처리.
+    음성 인식이 앞 문장을 '복사'하는 실수(환각)와 실제로 다시 말한 NG 테이크를 구분하려고,
+    후보 구간만 따로 다시 인식한다.
+      - 다시 들어도 같은 말 → 실제 반복 → 앞 테이크 구간을 영상에서 잘라낼 목록에 넣는다
+      - 다른 말이 들림        → 인식 실수 → 그 문장의 자막만 새로 인식한 글자로 바꾼다
+    반환: (정리된 문장 목록, 잘라낼 구간 [(s, e)])"""
+    pairs = find_repeats(sents)
+    if not pairs:
+        return sents, []
+    sr = 16000
+    cut, fixed = [], 0
+    drop = set()
+    for i, j in pairs:
+        if i in drop:
+            continue
+        a = sents[i]
+        nxt = sents[i + 1]["s"] if i + 1 < len(sents) else a["e"]
+        s0 = max(0.0, a["s"] - 0.15)
+        e0 = max(a["e"], min(nxt, a["e"] + 0.3))
+        clip = audio[int(s0 * sr):int(e0 * sr)]
+        again = transcribe_audio(cfg, root, clip, offset=s0)
+        text2 = " ".join(x["text"] for x in again)
+        same = _sim(_norm(text2), _norm(sents[j]["text"])) >= 0.6 or (
+            len(_norm(text2)) >= 4 and _norm(sents[j]["text"]).startswith(_norm(text2)[:4]))
+        if same:
+            # 앞 테이크: 문장 시작 직전부터 다음 문장 시작 직전까지 잘라낸다
+            cs = max(0.0, a["s"] - 0.06)
+            ce = max(a["e"], nxt - 0.06)
+            cut.append((cs, ce))
+            drop.add(i)
+            if log:
+                log("반복 삭제: '%s' (%.1f~%.1f초) → 뒤 '%s' 남김" % (a["text"], cs, ce, sents[j]["text"]))
+        elif again:
+            ws = [w for x in again for w in x["words"]]
+            sents[i] = {"s": ws[0]["s"], "e": ws[-1]["e"], "text": text2, "words": ws}
+            fixed += 1
+            if log:
+                log("자막 바로잡음: '%s' → '%s'" % (a["text"], text2))
+        else:
+            # 다시 들어도 아무 말도 없으면 자막만 지운다
+            drop.add(i)
+            fixed += 1
+            if log:
+                log("빈 구간 자막 삭제: '%s'" % a["text"])
+    kept = [s for k, s in enumerate(sents) if k not in drop]
+    # 겹치는 잘라낼 구간 합치기
+    cut.sort()
+    merged = []
+    for s, e in cut:
+        if merged and s <= merged[-1][1] + 0.02:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    return kept, merged
+
+
+def remap_after_cut(sents, cuts):
+    """잘라낸 구간을 빼고 남은 시간으로 단어 시각을 옮긴다."""
+    def shift(t):
+        d = 0.0
+        for s, e in cuts:
+            if t >= e:
+                d += e - s
+            elif t > s:
+                return None
+        return t - d
+    words = []
+    for sent in sents:
+        for w in sent["words"]:
+            a, b = shift(w["s"]), shift(w["e"])
+            if a is None or b is None:
+                continue
+            words.append({"w": w["w"], "s": a, "e": max(b, a + 0.05)})
     return words
 
 
@@ -96,7 +219,19 @@ def build_segments(words, max_chars=14, max_words=6, max_span=3.2, gap=0.45):
         cur.append(w)
     if cur:
         segs.append(cur)
-    return segs
+    # 한두 글자만 혼자 뜨는 자막('이', '오')은 바로 뒤 자막에 붙인다
+    merged = []
+    k = 0
+    while k < len(segs):
+        sg = segs[k]
+        if (k + 1 < len(segs) and len(sg) == 1 and len(sg[0]["w"]) <= 2
+                and segs[k + 1][0]["s"] - sg[-1]["e"] < 4.0
+                and chars(sg) + chars(segs[k + 1]) <= max_chars + 4):
+            segs[k + 1] = sg + segs[k + 1]
+        else:
+            merged.append(sg)
+        k += 1
+    return merged
 
 
 def _ass_time(t):

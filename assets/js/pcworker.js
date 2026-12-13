@@ -130,6 +130,7 @@
     var fps = Number(seg('edPcwFps')) || 30;
     var trans = seg('edPcwTrans') || 'none';
     var subsOn = !!($('edPcwSubs') && $('edPcwSubs').checked);
+    var dedupeOn = !$('edPcwDedupe') || !!$('edPcwDedupe').checked;
     try {
       var t0 = Date.now();
       var key = fileKey(s.file);
@@ -162,6 +163,7 @@
         name: s.title || String(s.file.name || 'shorts').replace(/\.[^.]+$/, ''),
         clips: pieces.map(function (p) { return { key: key, type: 'video', s: p.s, e: p.e }; }),
         jumpCut: !s.timeline.length && !!s.jumpCut,
+        dedupe: dedupeOn,
         silence: { minSilence: s.tune && s.tune.minSilence },
         layout: s.mode === 'crop' ? 'crop' : 'blur',
         tempo: s.tempo,
@@ -192,6 +194,7 @@
       var r = j.result || {};
       var meta = [r.width + '×' + r.height, r.fps + 'fps', (r.duration || 0).toFixed(1) + '초'];
       if (r.removedSilence) meta.push('무음 ' + r.removedSilence + '초 컷');
+      if (r.removedRepeats) meta.push('반복 문장 ' + r.removedRepeats + '개(' + r.removedRepeatSec + '초) 삭제');
       if (j.subLines) meta.push('자막 ' + j.subLines + '줄');
       meta.push((r.size / 1048576).toFixed(1) + 'MB');
       meta.push(((Date.now() - t0) / 1000).toFixed(0) + '초 소요');

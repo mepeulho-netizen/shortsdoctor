@@ -168,6 +168,32 @@ def join_pieces(ctx, files, durs, out_path):
     return total
 
 
+def cut_ranges(ctx, src, D, cuts, out_path):
+    """이어 붙인 영상에서 cuts [(s,e)] 구간을 빼고 다시 붙인다. 새 길이를 돌려준다."""
+    keeps, t = [], 0.0
+    for s, e in sorted(cuts):
+        if s - t > 0.05:
+            keeps.append((t, s))
+        t = max(t, e)
+    if D - t > 0.05:
+        keeps.append((t, D))
+    if not keeps:
+        return D
+    L = []
+    for i, (a, b) in enumerate(keeps):
+        L.append("[0:v]trim=start=%s:end=%s,setpts=PTS-STARTPTS[v%d]" % (_f(a), _f(b), i))
+        # 이음새 '딱' 소리 방지용 아주 짧은 페이드
+        fd = min(0.012, (b - a) / 4)
+        L.append("[0:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS,afade=t=in:d=%s,afade=t=out:st=%s:d=%s[a%d]"
+                 % (_f(a), _f(b), _f(fd), _f(max(0, b - a - fd)), _f(fd), i))
+    L.append("%sconcat=n=%d:v=1:a=1[v][a]" % ("".join("[v%d][a%d]" % (i, i) for i in range(len(keeps))), len(keeps)))
+    total = sum(b - a for a, b in keeps)
+    ffutil.run([ctx["ffmpeg"], "-i", src, "-filter_complex", ";".join(L), "-map", "[v]", "-map", "[a]",
+                "-r", str(ctx["fps"]), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p",
+                "-c:a", "pcm_s16le", out_path], cwd=ctx["dir"], log=ctx["log"])
+    return total
+
+
 # ---------------------------------------------------------------- 4) 최종 인코딩
 def _filter_path(p):
     """subtitles 필터 인자용 경로 (윈도우 드라이브 콜론 이스케이프)."""
@@ -357,17 +383,37 @@ def run_job(job, cfg, root, uploads_dir, set_progress, log, is_cancelled):
         except OSError:
             pass
 
-    # 3) 음성 인식 → 단어 자막 (62~75%)
+    # 3) 음성 인식 → (반복·NG 문장 삭제) → 단어 자막 (62~75%)
     ass = None
     sub = spec.get("subtitles") or {}
-    if sub.get("on", True):
+    dedupe_on = spec.get("dedupe", True)
+    if sub.get("on", True) or dedupe_on:
         check()
         set_progress(63, "음성 인식 중… (처음 한 번은 모델을 불러오느라 오래 걸립니다)")
         wav = os.path.join(jdir, "voice16k.wav")
         ffutil.run([ff, "-i", base, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], cwd=jdir)
-        words = subtitles.transcribe(cfg, root, wav, log=log)
+        audio = subtitles.read_wav(wav)
+        sents = subtitles.transcribe_audio(cfg, root, audio)
+        log("음성 인식: 문장 %d개" % len(sents))
+        cuts = []
+        if dedupe_on and sents:
+            check()
+            set_progress(69, "반복·NG 문장 찾는 중…")
+            sents, cuts = subtitles.dedupe(cfg, root, audio, sents, log=log)
+        if cuts:
+            set_progress(71, "반복 문장 %d개 잘라내는 중…" % len(cuts))
+            base2 = os.path.join(jdir, "base2.mkv")
+            D = cut_ranges(ctx, base, D, cuts, base2)
+            try:
+                os.remove(base)
+            except OSError:
+                pass
+            base = base2
+            job["removedRepeats"] = len(cuts)
+            job["removedRepeatSec"] = round(sum(e - s for s, e in cuts), 1)
+        words = subtitles.remap_after_cut(sents, cuts)
         job["words"] = words
-        if words:
+        if words and sub.get("on", True):
             ass = os.path.join(jdir, "subs.ass")
             nseg = subtitles.write_ass(ass, words, W, H, accent=sub.get("accent") or "#FF2E5B",
                                        font=sub.get("font") or "Pretendard ExtraBold",
@@ -392,5 +438,7 @@ def run_job(job, cfg, root, uploads_dir, set_progress, log, is_cancelled):
         pass
     job["result"] = {"duration": round(D, 2), "width": W, "height": H, "fps": fps,
                      "size": os.path.getsize(out_path), "removedSilence": round(removed, 1),
+                     "removedRepeats": job.get("removedRepeats", 0),
+                     "removedRepeatSec": job.get("removedRepeatSec", 0),
                      "pieces": len(pieces)}
     return out_path
