@@ -234,6 +234,15 @@
   .ed-target .ed-seg button, .sx-seg button { min-height: 40px; }
   .bg-list { max-height: 55vh; }
 }
+/* 휴대폰 검색창: style.css 의 세로(column) 배치 + v2.css 의 flex-basis 100%/0 이 겹쳐
+   입력칸·기간 선택·검색 버튼이 20px 높이로 납작해지던 문제 → 줄바꿈(row wrap) 배치로 되돌림 */
+@media (max-width: 620px) {
+  .searchbar.search-form, .searchbar.seed-form { flex-direction: row; flex-wrap: wrap; align-items: stretch; }
+  .searchbar.search-form > input, .searchbar.seed-form > input { flex: 1 1 100%; min-height: 44px; font-size: 16px; }
+  .searchbar.search-form > select, .searchbar.seed-form > select { flex: 1 1 0; min-width: 0; height: 44px; }
+  .searchbar.search-form > .btn, .searchbar.seed-form > .btn { flex: 1 1 100%; height: 48px; }
+  .searchbar > input { min-height: 44px; font-size: 16px; }
+}
 /* 터치 기기에선 hover 들뜸 효과가 눌린 채로 남으므로 끔 */
 @media (hover: none) {
   .bg-card:hover, .sx-preset:hover { transform: none; }
