@@ -222,3 +222,19 @@
   .st-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .st-two { grid-template-columns: 1fr; }
 }
+
+/* ---------------- 휴대폰: 손가락으로 누르기 쉬운 크기 ---------------- */
+@media (max-width: 640px) {
+  .bg-none, .bg-libbtn { height: 44px; }
+  .bg-play, .bg-row .bg-play { width: 40px; height: 40px; }
+  .bg-row { grid-template-columns: 40px minmax(0, 1fr) 26px 18px; padding: 8px 10px; }
+  .bg-genres button { height: 36px; padding: 0 13px; }
+  .bg-search input { height: 44px; font-size: 16px; } /* 16px 미만이면 iOS가 입력 시 화면을 확대함 */
+  .sx-input { font-size: 16px; }
+  .ed-target .ed-seg button, .sx-seg button { min-height: 40px; }
+  .bg-list { max-height: 55vh; }
+}
+/* 터치 기기에선 hover 들뜸 효과가 눌린 채로 남으므로 끔 */
+@media (hover: none) {
+  .bg-card:hover, .sx-preset:hover { transform: none; }
+}
