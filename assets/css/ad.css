@@ -1,4 +1,4 @@
-/* 쇼츠닥터 v7.2 · 광고 영상 만들기 */
+/* 쇼츠닥터 v8 · 광고 영상 만들기 */
 .ad-hero { padding-bottom: 20px; }
 .ad-conn { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; padding: 8px 14px; border-radius: 12px; font-size: 13.5px; font-weight: 600; background: #FFF4E5; color: #8A5200; }
 .ad-conn i { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); flex: none; }
@@ -73,7 +73,7 @@
 .ad-cap.heavy, .ad-cap.c-Y, .ad-cap.c-R { font-family: 'Black Han Sans', Pretendard, sans-serif; font-weight: 400; letter-spacing: 0; -webkit-text-stroke: 1.6cqw #000; paint-order: stroke fill; }
 .ad-cap.heavy { font-size: 8.5cqw; }
 .ad-cap.c-Y { color: #FFF500; font-size: 12cqw; }
-.ad-cap.c-R { color: #FF2A12; font-size: 12cqw; top: 33.5%; }
+.ad-cap.c-R { color: #FF2A12; font-size: 12cqw; top: 56.5%; }
 .ad-cap.pop:not(.c-w) { animation: adPop .19s ease-out; }
 @keyframes adPop { 0% { scale: .78; } 58% { scale: 1.07; } 100% { scale: 1; } }
 .ad-zoom { display: flex; align-items: center; gap: 10px; max-width: 290px; margin: 14px auto 0; font-size: 13.5px; font-weight: 600; color: var(--ink); }
@@ -86,20 +86,56 @@
 .ad-bar i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .4s; }
 .ad-prow { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--body); font-variant-numeric: tabular-nums; }
 #viewAd > .wrap { padding-bottom: 56px; }
-.ad-out { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 26px; align-items: center; background: var(--navy); border-radius: var(--radius); padding: 26px; color: #C9D4E2; }
+.ad-mode { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.ad-mode button { text-align: left; padding: 18px; border: 2px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--muted); font-size: 14px; line-height: 1.55; transition: border-color .15s, background .15s; }
+.ad-mode button:hover { border-color: var(--line-2); }
+.ad-mode button.on { border-color: var(--brand); background: #FFF6F8; }
+.ad-mode b { display: block; margin-bottom: 4px; font-size: 18px; color: var(--ink); }
+.ad-first .ad-field + .ad-drop { margin-top: 16px; }
+.ad-first .btn-block { margin-top: 16px; }
+.ad-drop.off { opacity: .5; pointer-events: none; }
+.ad-more { margin-top: 16px; }
+.ad-more summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; font-size: 14px; font-weight: 600; color: var(--body); }
+.ad-more summary::before { content: '+'; width: 20px; font-size: 18px; color: var(--muted); }
+.ad-more[open] summary::before { content: '−'; }
+.ad-more .ad-field:first-of-type { margin-top: 8px; }
+.ad-prog { position: sticky; bottom: 16px; z-index: 20; margin-top: 16px; padding: 18px 20px; border-radius: var(--radius); background: var(--navy); color: #C9D4E2; box-shadow: var(--shadow-2); }
+.ad-prog .ad-prow { color: #C9D4E2; align-items: center; }
+.ad-prog .ad-prow:first-child { font-size: 15.5px; font-weight: 700; color: #fff; }
+.ad-prog .ad-bar { background: rgba(255, 255, 255, .16); margin: 10px 0; }
+.ad-prog .ad-x { background: transparent; border-color: rgba(255, 255, 255, .35); color: #fff; }
+.ad-outs { margin-top: 16px; padding: 26px; border-radius: var(--radius); background: var(--navy); color: #C9D4E2; scroll-margin-top: 140px; }
+.ad-outs h2 { color: #fff; font-size: 24px; }
+.ad-outrow { margin-top: 18px; }
+.ad-outrow.many { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.ad-out { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 26px; align-items: center; }
+.many .ad-out { display: block; }
 .ad-out video { width: 100%; aspect-ratio: 9 / 16; border-radius: 16px; background: #000; }
-.ad-out h2 { color: #fff; font-size: 24px; }
-.ad-out p { margin-top: 8px; font-size: 14px; overflow-wrap: anywhere; }
-.ad-out .btn { margin-top: 18px; }
+.ad-out h3 { margin-top: 12px; color: #fff; font-size: 16.5px; line-height: 1.4; }
+.ad-out p { margin-top: 6px; font-size: 13.5px; overflow-wrap: anywhere; }
+.ad-outbtn { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.ad-outbtn .btn-ghost { background: transparent; border: 1px solid rgba(255, 255, 255, .35); color: #fff; }
+#adStudio { margin-top: 28px; scroll-margin-top: 140px; }
+.ad-tabs { display: flex; gap: 8px; margin-bottom: 14px; overflow-x: auto; }
+.ad-tabs button { flex: 1 1 0; min-width: 150px; min-height: 46px; padding: 8px 14px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); color: var(--body); font-size: 14px; font-weight: 600; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ad-tabs button.on { border-color: var(--brand); background: #FFF6F8; color: var(--ink); }
+.ad-ideas { margin-top: 6px; }
+.ad-ideas button { height: auto; min-height: 36px; padding: 6px 13px; font-size: 13.5px; text-align: left; }
+#adBg { display: none; }
+.ad-phone.fit #adBg { display: block; inset: -8%; width: 116%; height: 116%; object-fit: cover; filter: blur(14px) brightness(.7); }
+.ad-tiprow { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
+.ad-go .btn-ghost { width: 100%; }
 @media (prefers-reduced-motion: reduce) { .ad-phone img { transition: none; } .ad-cap.pop { animation: none !important; } }
 @media (max-width: 900px) {
   .ad-grid { grid-template-columns: minmax(0, 1fr); }
   .ad-side { position: static; }
+  .ad-mode, .ad-outrow.many { grid-template-columns: 1fr; }
   .ad-out { grid-template-columns: 1fr; }
-  .ad-out video { max-width: 260px; margin: 0 auto; }
+  .ad-out video { display: block; max-width: 280px; margin: 0 auto; }
 }
 @media (max-width: 560px) {
-  .ad-step { padding: 18px 16px; }
+  .ad-step, .ad-outs { padding: 18px 16px; }
+  .ad-mode button { padding: 14px 16px; }
   .ad-looks { grid-template-columns: 1fr; }
   .ad-cue { margin-left: 0; }
   .ad-x, .ad-play, .ad-mv { min-height: 42px; min-width: 42px; }

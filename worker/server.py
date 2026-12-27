@@ -43,7 +43,7 @@ import render  # noqa: E402
 import subtitles  # noqa: E402
 import takes  # noqa: E402
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 
 def load_config():
@@ -102,7 +102,9 @@ def _worker_loop():
 
         try:
             if job.get("kind") == "analyze":
-                job["takes"] = _analyze(job, set_progress, log)
+                info = ffutil.probe(ffutil.find_tool("ffprobe", CFG.get("ffprobe")), _upath(job["key"]))
+                job["duration"], job["hasAudio"] = info["duration"], bool(info["hasAudio"])
+                job["takes"] = _analyze(job, set_progress, log) if info["hasAudio"] else []
                 if job["status"] != "cancelled":
                     job["status"], job["progress"], job["message"] = "done", 100, "완료"
                 continue
@@ -310,7 +312,7 @@ def job_status(jid: str):
         "ok": True, "id": jid, "status": j["status"], "progress": j["progress"], "message": j["message"],
         "result": j.get("result"), "outputPath": j.get("outputPath"), "error": j.get("error"),
         "subLines": j.get("subLines"), "seconds": round(took, 1), "log": j["log"][-6:],
-        "takes": j.get("takes"),
+        "takes": j.get("takes"), "duration": j.get("duration"), "hasAudio": j.get("hasAudio"),
     }
 
 
@@ -346,6 +348,10 @@ def frame(key: str, t: float = 0.0, w: int = 540, look: int = 0):
     if look:   # 광고 색감 미리보기
         full = admode.probe_fps(ffutil.find_tool("ffprobe", CFG.get("ffprobe")), p)[1]
         vf += "," + admode.lut_filter(ROOT, full) + ",scale=out_range=full:out_color_matrix=bt601,format=yuvj420p"
+    else:
+        admode.probe_fps(ffutil.find_tool("ffprobe", CFG.get("ffprobe")), p)
+        if admode.probe_fps.hdr:
+            vf += "," + admode.HDR + ",scale=out_range=full:out_color_matrix=bt601,format=yuvj420p"
     out = subprocess.run(
         [ff, "-hide_banner", "-loglevel", "error", "-ss", "%.3f" % max(0.0, t), "-i", p, "-frames:v", "1",
          "-vf", vf, "-q:v", "4", "-f", "image2", "-c:v", "mjpeg", "pipe:1"],

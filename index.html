@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="assets/css/v5.css?v=5.0.0">
 <link rel="stylesheet" href="assets/css/v6.css?v=6.1.0">
 <link rel="stylesheet" href="assets/css/v7.css?v=7.1.0">
-<link rel="stylesheet" href="assets/css/ad.css?v=7.2.0">
+<link rel="stylesheet" href="assets/css/ad.css?v=8.0.0">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -552,6 +552,8 @@
             </div>
             <p style="height:14px"></p>
             <button type="button" class="ed-gen" id="edGen" disabled>쇼츠 MP4 생성</button>
+            <button type="button" class="btn btn-outline btn-block" id="edToAd" style="margin-top:10px">이 편집으로 광고 영상 만들기</button>
+            <p class="ed-hint">고른 구간과 제목을 그대로 넘겨 광고 자막, 확대, 효과음을 입힙니다.</p>
             <div class="ed-progress" id="edProgress">
               <div class="ed-progress-track"><div class="ed-progress-fill" id="edProgressFill"></div></div>
               <div class="ed-progress-txt"><span id="edProgressMsg">준비 중…</span><b id="edProgressPct">0%</b></div>
@@ -645,76 +647,97 @@
   <section id="viewAd" class="view hidden">
     <div class="wrap">
       <div class="search-hero ad-hero">
-        <h1>촬영본만 넣으면,<br><strong>메타광고 영상</strong>으로</h1>
-        <p class="lead">잘 나온 대사를 골라 이어 붙이고, 실제 집행한 광고의 편집 방식(자막 색, 순간 확대, 효과음, 마무리 안내)을 그대로 입힙니다.</p>
-        <div class="ad-conn off" id="adConn" role="status"><i></i><span id="adConnText">PC 워커를 찾는 중…</span></div>
+        <h1>원본만 넣으세요.<br><strong>광고 영상</strong>이 나옵니다</h1>
+        <p class="lead">잘 나온 대사를 고르고, 자막과 확대, 음악, 효과음까지 넣어 세로 영상으로 완성합니다.</p>
       </div>
-      <div class="ad-grid">
-        <div class="ad-steps">
-          <section class="ad-step">
-            <h2>1. 촬영한 영상 넣기</h2>
-            <p>여러 개를 한 번에 넣어도 됩니다. 대사는 자동으로 골라 드려요.</p>
-            <div class="ad-step-body">
-              <label class="ad-drop" id="adDrop"><b>영상 고르기</b><span>여기로 끌어다 놓아도 됩니다 (카메라 원본 가능)</span>
-                <input class="sr-only" type="file" id="adFile" accept="video/*,.mts,.mkv" multiple></label>
-              <div id="adFiles"></div>
-              <button type="button" class="btn btn-outline btn-block hidden" id="adAnalyze" style="margin-top:12px">대사 고르기</button>
-              <p class="ad-msg" id="adFileMsg" role="status"></p>
-            </div>
-          </section>
-          <section class="ad-step wait" id="adStep2">
-            <h2>2. 대사와 자막 다듬기</h2>
-            <p>불편한 점은 빨강, 좋은 점은 노랑으로 미리 칠해 두었습니다. 누르면 미리보기에 바로 보입니다.</p>
-            <div class="ad-step-body"><div id="adLines"></div><p class="ad-sum" id="adSum"></p></div>
-          </section>
-          <section class="ad-step">
-            <h2>3. 광고 스타일</h2>
-            <div class="ad-step-body">
-              <div class="ad-field ad-looks" id="adStyle">
-                <button type="button" class="on" data-v="pov" aria-pressed="true"><b>POV 제목형</b>위에 검은 제목 상자, 얇은 자막</button>
-                <button type="button" data-v="hook" aria-pressed="false"><b>빠른 후킹형</b>제목 없이 처음부터 굵은 자막</button>
-              </div>
-              <div class="ad-field" id="adTitleBox">
-                <label for="adTitle">제목 상자</label>
-                <textarea id="adTitle" rows="3" maxlength="80" placeholder="POV :&#10;10년차 원장이&#10;왁스 안 쓰는 이유"></textarea>
-                <small>영상 내내 위에 떠 있습니다. 비워 두면 나오지 않아요.</small>
-              </div>
-              <div class="ad-field"><b>배경음악</b><div class="ad-chips" id="adBgm"></div></div>
-              <div class="ad-field">
-                <label class="ad-check"><input type="checkbox" id="adSfx" checked><span>효과음 넣기</span></label>
-                <label class="ad-check" style="margin-top:12px"><input type="checkbox" id="adLook"><span>광고 색감 입히기</span></label>
-                <small>뿌옇게 찍힌 카메라 원본(소니 S-Log3)이면 자동으로 켜집니다. 휴대폰 영상은 꺼 두세요.</small>
-              </div>
-              <div class="ad-field">
-                <b>마무리 화면</b>
-                <input type="text" id="adEnd1" maxlength="24" placeholder="흰 글씨 (예: 아래 공식몰 링크에서만)" aria-label="마무리 흰 글씨">
-                <input type="text" id="adEnd2" maxlength="20" placeholder="노란 글씨 (예: 텍스처라이저 할인 중!)" aria-label="마무리 노란 글씨">
-                <div class="ad-endfile"><label class="btn btn-ghost" for="adEndFile">배경 영상 넣기</label><input class="sr-only" type="file" id="adEndFile" accept="video/*"><span id="adEndName"></span><button type="button" class="ad-x hidden" id="adEndX">빼기</button></div>
-                <small>지금 실제로 하는 할인만 적어 주세요. 배경 영상이 없으면 마지막 장면을 흐리게 깔아 드려요.</small>
-              </div>
-            </div>
-          </section>
+      <div class="ad-mode" id="adMode" role="group" aria-label="만드는 방식">
+        <button type="button" data-v="auto"><b>원본만 넣기</b><span>촬영본을 넣으면 끝. 고르기부터 자막까지 알아서 합니다.</span></button>
+        <button type="button" data-v="edit"><b>편집하고 넣기</b><span>쇼츠닥터에서 한 번 편집한 뒤 넣으면, 조금 더 원하는 영상에 가깝습니다.</span></button>
+        <button type="button" data-v="shorts"><b>긴 영상을 숏폼 3개로</b><span>긴 영상 하나에서 서로 다른 내용으로 3개를 뽑습니다.</span></button>
+      </div>
+      <section class="ad-step ad-first">
+        <h2 id="adStepT">촬영한 영상 넣기</h2>
+        <p id="adStepD"></p>
+        <div class="ad-step-body">
+          <div class="ad-field" id="adLenBox"><b>영상 길이</b><div class="ad-chips" id="adLen"></div></div>
+          <div class="ad-field hidden" id="adEditBox">
+            <button type="button" class="btn btn-outline" id="adToEdit">편집 스튜디오에서 구간 고르기</button>
+            <small>구간을 고른 뒤 "이 편집으로 광고 영상 만들기"를 누르면 여기로 이어집니다. 이미 편집한 파일이 있으면 아래에 넣으세요.</small>
+            <label class="ad-check" style="margin-top:12px"><input type="checkbox" id="adPlain"><span>넣을 파일에 자막이 이미 들어 있어요 (자막과 확대 없이 제목, 음악, 마무리만 더합니다)</span></label>
+          </div>
+          <label class="ad-drop" id="adDrop"><b>영상 고르기</b><span>눌러서 고르거나 여기로 끌어다 놓으세요</span>
+            <input class="sr-only" type="file" id="adFile" accept="video/*,.mts,.mkv" multiple></label>
+          <div id="adFiles"></div>
+          <p class="ad-msg" id="adFileMsg" role="status"></p>
+          <details class="ad-more"><summary>제목과 만드는 방식 (선택)</summary>
+            <div class="ad-field"><label for="adTitle0">위에 띄울 제목</label><textarea id="adTitle0" rows="2" maxlength="80" placeholder="3년 써 보고 알게 된&#10;제일 쉬운 방법"></textarea><small>비워 두면 제목 없이 굵은 자막으로 만듭니다.</small></div>
+            <div class="ad-field"><b>만드는 방식</b>
+              <div class="ad-chips" id="adEngine"><button type="button" data-v="browser">설치 없이 바로</button><button type="button" data-v="worker">PC 워커 (4K 원본, 긴 영상)</button></div></div>
+          </details>
+          <div class="ad-conn off" id="adConn" role="status"><i></i><span id="adConnText">확인하는 중…</span></div>
+          <button type="button" class="btn btn-primary btn-block hidden" id="adGo" disabled>영상 만들기</button>
+          <p class="ad-msg" id="adErr" role="alert"></p>
         </div>
-        <aside class="ad-side">
-          <div class="ad-phone empty" id="adPhone">
-            <img id="adImg" alt="고른 대사의 장면 미리보기">
-            <div class="ad-ttl" id="adTtl"></div><div class="ad-cap" id="adCap"></div>
-            <div class="ad-empty">대사를 고르면<br>여기에 광고 화면이 보입니다</div>
+      </section>
+      <div class="ad-prog hidden" id="adProg"><div class="ad-prow"><span id="adMsg" role="status"></span><b id="adPct"></b></div><div class="ad-bar" role="progressbar" aria-label="진행률" aria-valuemin="0" aria-valuemax="100"><i id="adBar"></i></div><div class="ad-prow"><span>이 창을 열어 두세요. 다른 탭을 봐도 됩니다.</span><button type="button" class="ad-x" id="adCancel">취소</button></div></div>
+      <div class="ad-outs hidden" id="adOuts"></div>
+      <div class="hidden" id="adStudio">
+        <div class="ad-tabs hidden" id="adTabs" role="group" aria-label="다듬을 영상"></div>
+        <div class="ad-grid">
+          <div class="ad-steps">
+            <section class="ad-step">
+              <h2>대사와 자막 다듬기</h2>
+              <p>불편한 점은 빨강, 좋은 점은 노랑으로 칠해 두었습니다. 누르면 미리보기에 바로 보입니다.</p>
+              <div class="ad-step-body"><div id="adLines"></div><p class="ad-sum" id="adSum"></p></div>
+            </section>
+            <section class="ad-step">
+              <h2>스타일 바꾸기</h2>
+              <div class="ad-step-body">
+                <div id="adStyleBox">
+                  <div class="ad-field ad-looks" id="adStyle">
+                    <button type="button" data-v="title"><b>제목형</b>위에 검은 제목 상자, 얇은 자막</button>
+                    <button type="button" data-v="hook"><b>빠른 후킹형</b>제목 없이 처음부터 굵은 자막</button>
+                  </div>
+                </div>
+                <div class="ad-field">
+                  <label for="adTitle">제목 상자</label>
+                  <textarea id="adTitle" rows="2" maxlength="80" placeholder="3년 써 보고 알게 된&#10;제일 쉬운 방법"></textarea>
+                  <small>영상에서 한 말로 채우기</small><div class="ad-chips ad-ideas" id="adIdeas"></div>
+                </div>
+                <div class="ad-field"><b>배경음악</b><div class="ad-chips" id="adBgm"></div></div>
+                <div class="ad-field">
+                  <label class="ad-check"><input type="checkbox" id="adSfx" checked><span>효과음 넣기</span></label>
+                  <div id="adLookBox"><label class="ad-check" style="margin-top:12px"><input type="checkbox" id="adLook"><span>광고 색감 입히기</span></label>
+                  <small>뿌옇게 찍힌 카메라 원본이면 자동으로 켜집니다. 휴대폰 영상은 꺼 두세요.</small></div>
+                </div>
+                <div class="ad-field">
+                  <b>마무리 화면</b>
+                  <input type="text" id="adEnd1" maxlength="24" placeholder="흰 글씨 (예: 아래 공식몰 링크에서만)" aria-label="마무리 흰 글씨">
+                  <input type="text" id="adEnd2" maxlength="20" placeholder="노란 글씨 (예: 신제품 할인 중!)" aria-label="마무리 노란 글씨">
+                  <div class="ad-endfile"><label class="btn btn-ghost" for="adEndFile">배경 영상 넣기</label><input class="sr-only" type="file" id="adEndFile" accept="video/*"><span id="adEndName"></span><button type="button" class="ad-x hidden" id="adEndX">빼기</button></div>
+                  <small>지금 실제로 하는 할인만 적어 주세요. 배경 영상이 없으면 마지막 장면을 흐리게 깔아 드려요.</small>
+                </div>
+              </div>
+            </section>
           </div>
-          <label class="ad-zoom" for="adZoom">크기 <input type="range" id="adZoom" min="1" max="2.2" step="0.05" value="1.2"></label>
-          <p class="ad-tip">화면에서 얼굴이나 제품을 누르면 그곳이 가운데로 옵니다.</p>
-          <div class="ad-go">
-            <button type="button" class="btn btn-primary btn-block" id="adRun" disabled>광고 영상 만들기</button>
-            <p class="ad-msg" id="adHint"></p>
-            <div class="hidden" id="adProg"><div class="ad-bar"><i id="adBar"></i></div><div class="ad-prow"><span id="adMsg"></span><b id="adPct"></b></div></div>
-            <button type="button" class="btn btn-ghost hidden" id="adCancel">취소</button>
-            <p class="ad-msg" id="adErr" role="alert"></p>
-          </div>
-        </aside>
-      </div>
-      <div class="ad-out hidden" id="adOut">
-        <video id="adVideo" controls playsinline></video>
-        <div><h2>광고 영상이 완성됐습니다</h2><p id="adMeta"></p><p id="adPath"></p><a class="btn btn-primary" id="adDown" download>영상 저장하기</a></div>
+          <aside class="ad-side">
+            <div class="ad-phone empty" id="adPhone">
+              <img id="adBg" alt=""><img id="adImg" alt="고른 대사의 장면 미리보기">
+              <div class="ad-ttl" id="adTtl"></div><div class="ad-cap" id="adCap"></div>
+              <div class="ad-empty">대사를 고르면<br>여기에 광고 화면이 보입니다</div>
+            </div>
+            <div id="adZoomBox">
+              <label class="ad-zoom" for="adZoom">크기 <input type="range" id="adZoom" min="1" max="2.2" step="0.05" value="1.2"></label>
+              <p class="ad-tip">화면에서 얼굴이나 제품을 누르면 그곳이 가운데로 옵니다.</p>
+              <div class="ad-tip ad-tiprow"><label class="ad-check"><input type="checkbox" id="adFit"><span>전체 보이기</span></label><button type="button" class="ad-x" id="adAllZoom">크기를 모든 장면에</button></div>
+            </div>
+            <div class="ad-go">
+              <button type="button" class="btn btn-primary btn-block" id="adRun" disabled>바꾼 대로 다시 만들기</button>
+              <button type="button" class="btn btn-ghost hidden" id="adRunAll">3개 모두 다시 만들기</button>
+              <p class="ad-msg" id="adErr2" role="alert"></p>
+            </div>
+          </aside>
+        </div>
       </div>
     </div>
   </section>
@@ -892,8 +915,10 @@
 <script src="assets/js/bgm.js?v=7.0.1"></script>
 <script src="assets/js/style.js?v=7.0.0"></script>
 <script src="assets/js/editor.js?v=7.0.0"></script>
-<script src="assets/js/pcworker.js?v=7.2.0"></script>
-<script src="assets/js/ad.js?v=7.2.0"></script>
-<script src="assets/js/app.js?v=7.2.0"></script>
+<script src="assets/js/pcworker.js?v=8.0.0"></script>
+<script src="assets/js/ad-brain.js?v=8.0.0"></script>
+<script src="assets/js/ad-local.js?v=8.0.0"></script>
+<script src="assets/js/ad.js?v=8.0.0"></script>
+<script src="assets/js/app.js?v=8.0.0"></script>
 </body>
 </html>
