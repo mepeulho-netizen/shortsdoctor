@@ -67,7 +67,7 @@
     $('adMode').querySelectorAll('button').forEach(function (b) { var on = b.getAttribute('data-v') === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
     $('adStepT').textContent = COPY[m][0]; $('adStepD').textContent = COPY[m][1];
     $('adEditBox').classList.toggle('hidden', m !== 'edit');
-    $('adLenBox').classList.toggle('hidden', !LENS[m]);
+    $('adLenBox').classList.toggle('hidden', !LENS[m]); $('adTitle0').parentNode.classList.toggle('hidden', m === 'shorts');
     var box = $('adLen'); box.textContent = '';
     (LENS[m] || []).forEach(function (v) {
       var b = btn(st.len[m] === v[0] ? 'on' : '', v[1], function () { if (st.busy) return; st.len[m] = v[0]; setMode(m); });
@@ -134,10 +134,10 @@
   function copy(l) { return mine(l, l.file); }
 
   function build() {
-    st.pool = []; st.projs = []; st.pi = 0; st.cur = null; st.mute = false;
+    st.pool = []; st.projs = []; st.pi = 0; st.cur = null; st.mute = false; st.flat = st.mode === 'edit' && st.plain;
     st.files.forEach(function (x) { x.takes.forEach(function (t) { st.pool.push(mine(t, x)); }); });
     var spoken = st.pool.some(function (l) { return l.pick; }), nm = st.files[0].name.replace(/\.[^.]+$/, '');
-    if (st.mode === 'edit' && st.plain) {
+    if (st.flat) {
       st.pool = st.files.map(function (x) { return { id: 0, file: x, fi: x.fi, s: 0, e: x.duration, parts: [[0, x.duration]], dur: x.duration, text: x.name, cues: [], pick: true, kind: 'whole' }; });
       st.projs = [{ name: nm, title: '', lines: st.pool.map(copy) }]; return;
     }
@@ -175,7 +175,7 @@
       await analyzeAll(); build(); halt();
       var u = $('adTitle0').value.trim(); if (u && st.mode !== 'shorts' && !st.projs[0].title) st.projs[0].title = u;
       st.files.forEach(function (x) { x.look = !!st.look; });
-      if (!st.plain || st.mode !== 'edit') await EN.aim([].concat.apply([], st.projs.map(function (p) { return p.lines; })), eng(), function (r) { prog(52 + 13 * r, '얼굴을 찾아 화면을 맞추는 중…'); }, function () { return st.stop; });
+      if (!st.flat) await EN.aim([].concat.apply([], st.projs.map(function (p) { return p.lines; })), eng(), function (r) { prog(52 + 13 * r, '얼굴을 찾아 화면을 맞추는 중…'); }, function () { return st.stop; });
       halt(); openStudio();
       for (var i = 0; i < st.projs.length; i++) await renderOne(i, 65 + 35 * i / st.projs.length, 35 / st.projs.length);
       finish(null); $('adOuts').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -184,7 +184,8 @@
   async function renderOne(i, from, span) {
     var p = st.projs[i], many = st.projs.length > 1 ? (i + 1) + '번째 영상 · ' : '';
     var spec = await makeSpec(p); halt();
-    p.out = await eng().render(spec, function (r, m) { prog(from + span * r / 100, many + m); }); paintOuts();
+    var old = p.out && p.out.url;
+    p.out = await eng().render(spec, function (r, m) { prog(from + span * r / 100, many + m); }); if (/^blob:/.test(old || '')) URL.revokeObjectURL(old); paintOuts();
   }
   async function again(all) {
     if (st.busy || !st.projs.length) return;
@@ -192,16 +193,16 @@
     try {
       for (var i = 0; i < st.projs.length; i++) {
         if (!all && i !== st.pi) continue;
-        await EN.aim(st.projs[i].lines, eng(), null, function () { return st.stop; });
+        if (!st.flat) await EN.aim(st.projs[i].lines, eng(), null, function () { return st.stop; });
         await renderOne(i, all ? 100 * i / st.projs.length : 0, all ? 100 / st.projs.length : 100);
       }
       finish(null); $('adOuts').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (e) { finish(e, 'adErr2'); }
   }
   function styleNow(p) { return st.style || (lines(p.title).length ? 'title' : 'hook'); }
-  function bgmNow() { return st.bgm !== null ? st.bgm : st.mode === 'edit' && st.plain ? '' : 'tension'; }
+  function bgmNow() { return st.bgm !== null ? st.bgm : st.flat ? '' : 'tension'; }
   async function makeSpec(p) {
-    var b = bgmNow(), plain = st.mode === 'edit' && st.plain;
+    var b = bgmNow(), plain = st.flat;
     var ls = p.lines.filter(function (l) { return l.dur > 0.1; }); if (!ls.length) throw new Error('쓸 대사를 하나 이상 골라 주세요.');
     return { name: '광고_' + (lines(p.title).join('_') || p.name), style: styleNow(p), look: !!st.look && !plain, sfx: st.sfx && !plain, plain: plain, mute: !!st.mute, title: await titleCanvas(p),
       bgm: b ? 'assets/audio/bgm-' + b + '.m4a' : '', ending: { line1: $('adEnd1').value.trim(), line2: $('adEnd2').value.trim(), file: st.endFile },
@@ -306,7 +307,7 @@
     if (st.cur && st.cur.cue && st.cur.cue.row) st.cur.cue.row.classList.remove('cur');
     st.cur = { line: l, cue: c }; if (c && c.row) c.row.classList.add('cur'); preview();
   }
-  function foc() { var c = st.cur && st.cur.cue; if (st.mode === 'edit' && st.plain) return [0.5, 0.4, st.cur && (st.cur.line.file.asp || 0.5625) < 0.62 ? 1 : 0]; return (c && c.f) || [0.5, 0.45, 1.05]; }
+  function foc() { var c = st.cur && st.cur.cue; if (st.flat) return [0.5, 0.4, st.cur && (st.cur.line.file.asp || 0.5625) < 0.62 ? 1 : 0]; return (c && c.f) || [0.5, 0.45, 1.05]; }
   var urls = [];
   async function preview() {
     var img = $('adImg'), bg = $('adBg'), c = st.cur, box = $('adPhone'), my = ++st.shot; box.classList.toggle('empty', !c); paintCaption(); paintTitle(); paintZoom();
@@ -315,7 +316,7 @@
     try {
       var u = URL.createObjectURL(await eng().frame(c.line.file, c.cue ? (c.cue.s + c.cue.e) / 2 : c.line.s + 0.1, 720, !!st.look)); urls.push(u); if (my !== st.shot) return;
       img.src = u; bg.src = u; await img.decode(); if (my !== st.shot) return; box.classList.remove('noimg'); c.line.file.asp = img.naturalWidth / img.naturalHeight; frameBox();
-      img.style.filter = eng().name === 'browser' && st.look && !(st.mode === 'edit' && st.plain) && c.line.file.grade || '';
+      img.style.filter = eng().name === 'browser' && st.look && !st.flat && c.line.file.grade || '';
       while (urls.length > 6) URL.revokeObjectURL(urls.shift());
     } catch (e) { if (my === st.shot) box.classList.add('noimg'); }
     if (my === st.shot) box.classList.remove('load');
@@ -323,12 +324,12 @@
   function frameBox() {
     var img = $('adImg'), c = st.cur; if (!c || !img.naturalWidth) return;
     var asp = img.naturalWidth / img.naturalHeight, f = foc(), k = EN.ZOOM[c.cue ? c.cue.st : 'w'][0], fit = !f[2]; $('adPhone').classList.toggle('fit', fit); $('adCap').style.top = EN.capY(c.cue ? c.cue.st : 'w', f, asp) * 100 + '%';
-    if (st.mode === 'edit' && st.plain) k = 1;
+    if (st.flat) k = 1;
     if (fit) { var m = Math.min(1, asp / 0.5625) * Math.min(1.22, k), h0 = m / asp * 0.5625; img.style.width = m * 100 + '%'; img.style.height = h0 * 100 + '%'; img.style.left = (1 - m) * 50 + '%'; img.style.top = (1 - h0) * 50 + '%'; st.win = null; return; }
     var w = EN.win(Math.max(1, f[2] * k), f[0], f[1], asp);
     img.style.width = 100 / w[2] + '%'; img.style.height = 100 / w[3] + '%'; img.style.left = -w[0] / w[2] * 100 + '%'; img.style.top = -w[1] / w[3] * 100 + '%'; st.win = w;
   }
-  function paintZoom() { var f = foc(); $('adZoom').value = f[2] || 1; $('adZoom').disabled = !f[2]; $('adFit').checked = !f[2]; $('adZoomBox').classList.toggle('hidden', !st.cur || (st.mode === 'edit' && st.plain)); }
+  function paintZoom() { var f = foc(); $('adZoom').value = f[2] || 1; $('adZoom').disabled = !f[2]; $('adFit').checked = !f[2]; $('adZoomBox').classList.toggle('hidden', !st.cur || st.flat); }
   function setFocus(fn, all) { var c = st.cur; if (!c || !c.cue) return; (all ? proj().lines : [c.line]).forEach(function (l) { l.cues.forEach(function (q) { q.f = fn((q.f || [0.5, 0.45, 1.05]).slice(), q); }); }); paintZoom(); frameBox(); }
   function paintCaption() {
     var n = $('adCap'), c = st.cur && st.cur.cue, p = proj(); n.textContent = c ? c.t : ''; n.className = 'ad-cap c-' + (c ? c.st : 'w') + (p && styleNow(p) === 'hook' ? ' heavy' : '');
@@ -359,7 +360,7 @@
   }
   function group(box, cb) { box.addEventListener('click', function (e) { var b = e.target.closest('button[data-v]'); if (b && !b.disabled) cb(b.getAttribute('data-v')); }); }
   function mark(box, v) { box.querySelectorAll('button[data-v]').forEach(function (b) { var on = b.getAttribute('data-v') === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); }
-  function paintStyle() { var p = proj(); if (p) { mark($('adStyle'), styleNow(p)); $('adStyleBox').classList.toggle('hidden', st.mode === 'edit' && st.plain); } }
+  function paintStyle() { var p = proj(); if (p) { mark($('adStyle'), styleNow(p)); $('adStyleBox').classList.toggle('hidden', st.flat); $('adLookBox').classList.toggle('hidden', st.flat); } }
   function paintBgm() { mark($('adBgm'), bgmNow()); }
 
   /* 편집 스튜디오에서 고른 구간을 그대로 받아 온다 */
@@ -398,7 +399,7 @@
     $('adFit').addEventListener('change', function () { var on = this.checked; setFocus(function (f) { f[2] = on ? 0 : 1.05; return f; }); });
     $('adAllZoom').addEventListener('click', function () { var f = foc(); setFocus(function (g) { return [g[0], g[1], f[2]]; }, true); if (root.SD_UI) root.SD_UI.toast('모든 장면을 같은 크기로 맞췄습니다.', 'ok'); });
     $('adPhone').addEventListener('click', function (e) {
-      if (!st.cur || !st.win || (st.mode === 'edit' && st.plain)) return; var r = this.getBoundingClientRect(), x = st.win[0] + (e.clientX - r.left) / r.width * st.win[2], y = st.win[1] + (e.clientY - r.top) / r.height * st.win[3];
+      if (!st.cur || !st.win || st.flat) return; var r = this.getBoundingClientRect(), x = st.win[0] + (e.clientX - r.left) / r.width * st.win[2], y = st.win[1] + (e.clientY - r.top) / r.height * st.win[3];
       setFocus(function (f) { return [x, y, f[2] || 1.05]; });
     });
     ['adEnd1', 'adEnd2'].forEach(function (i) { $(i).addEventListener('input', paintLines); });

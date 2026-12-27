@@ -44,6 +44,8 @@
     look(0, 0, iw, ih);
     // 멀리 있어 작게 나온 얼굴은 정사각형으로 나눠 다시 본다
     if (!out.length) for (var i = 0; i < 3; i++) look((iw - side) * i / 2, (ih - side) * i / 2, side, side);
+    // 가로로 넓게 찍어 사람이 더 작으면 한 번 더 잘게 본다. 말하는 사람 얼굴은 위쪽 3분의 2에 있다
+    if (!out.length && iw > ih * 1.3) { var t = side * 0.55, nx = Math.ceil((iw - t) / (t * 0.6)); for (var b2 = 0; b2 < 2; b2++) for (var a2 = 0; a2 <= nx; a2++) look((iw - t) * a2 / nx, side * 0.22 * b2, t, t); }
     return out.filter(function (f) { return f.h > 0.03; });
   }
   function toFocus(f, asp) {
@@ -61,7 +63,7 @@
       while (next < todo.length && !(stopped && stopped())) {
         var q = todo[next++], x = q.l.file;
         try {
-          var im = await engine.frame(x, (q.c.s + q.c.e) / 2, 640, x.look), bm = await root.createImageBitmap(im);
+          var im = await engine.frame(x, (q.c.s + q.c.e) / 2, x.asp > 1.2 ? 1120 : 640, x.look), bm = await root.createImageBitmap(im);
           x.asp = bm.width / bm.height;
           var fs = await faces(bm), last = byFile.get(x);
           // 여러 명이면 크고 또렷한 얼굴, 그중 바로 전 컷과 가까운 얼굴을 우선한다
@@ -89,6 +91,14 @@
       });
       // 가로 영상: 잘라 보기와 전체 보기가 한 문장 안에서 왔다 갔다 하지 않게 한다
       if (asp > 0.8 && mine.some(function (q) { return !q.c.f[2]; })) mine.forEach(function (q) { q.c.f = [0.5, 0.5, 0]; });
+    });
+    // 가로 영상에서 전체 보기가 절반을 넘으면 끝까지 전체 보기로 통일한다 (갑자기 한 문장만 확 잘리면 어색하다)
+    new Set(todo.map(function (q) { return q.l.file; })).forEach(function (x) {
+      var a = todo.filter(function (q) { return q.l.file === x; });
+      if ((x.asp || 0.5625) > 0.8 && a.filter(function (q) { return !q.c.f[2]; }).length > a.length / 2) a.forEach(function (q) { q.c.f = [0.5, 0.5, 0]; });
+    });
+    lines.forEach(function (l) {
+      var mine = todo.filter(function (q) { return q.l === l; }); if (!mine.length) return;
       // 같은 대사 안에서 얼굴이 거의 제자리면 초점을 하나로 맞춰 덜 흔들리게 한다
       var a0 = mine[0].c.f;
       mine.forEach(function (q) { var f = q.c.f; if (f[2] && a0[2] && Math.hypot(f[0] - a0[0], f[1] - a0[1]) < 0.06) q.c.f = a0.slice(); });
