@@ -36,9 +36,19 @@
   /* ---------------- 연결·방식 ---------------- */
   function newer(v) { var a = String(v || '0').split('.').map(Number); return a[0] > 1 || (a[0] === 1 && a[1] >= 3); }
   function usesWorker() { try { return st.pin === 'worker' || root.localStorage.getItem('sd_pcw') === '1'; } catch (e) { return st.pin === 'worker'; } }
-  async function ping() {
+  /* 크롬은 처음 한 번 '이 기기의 앱에 접근' 허용을 묻는다. 누를 시간을 주려고 처음에는 오래 기다리고, 겹쳐 부르지 않는다 */
+  var pinging = null;
+  function ping() { return pinging || (pinging = ping1().then(function () { pinging = null; }, function () { pinging = null; })); }
+  async function access() {
+    for (var n of ['loopback-network', 'local-network-access']) try { return (await root.navigator.permissions.query({ name: n })).state; } catch (e) {}
+    return '';
+  }
+  async function ping1() {
     if (!usesWorker() && !K().state.online) { st.ready = st.old = false; paintEngine(); return; }      // 처음 온 사람에게 '내 PC 접근' 확인 창이 뜨지 않게
-    var info = null; try { info = await K().api('/health', { signal: AbortSignal.timeout ? AbortSignal.timeout(2500) : undefined }); } catch (e) {}
+    var info = null; st.perm = await access();
+    if (st.perm === 'prompt') paintEngine();
+    try { info = await K().api('/health', { signal: AbortSignal.timeout ? AbortSignal.timeout(st.perm === 'prompt' ? 90000 : 4000) : undefined }); } catch (e) {}
+    st.perm = await access();
     st.old = !!(info && info.ok && !newer(info.version)); st.ready = !!(info && info.ok && !st.old);
     if (st.ready) try { root.localStorage.setItem('sd_pcw', '1'); } catch (e) {}
     paintEngine();
@@ -54,7 +64,7 @@
     $('adEngine').querySelectorAll('button').forEach(function (b) { var on = b.getAttribute('data-v') === eng().name; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.disabled = !!st.busy; });
     $('adConn').className = 'ad-conn ' + (ok ? 'on' : 'off');
     $('adConnText').textContent = w
-      ? (st.ready ? 'PC 워커 연결됨. 4K 카메라 원본과 긴 영상도 됩니다.' : st.old ? 'PC 워커가 옛 버전입니다. 워커 창을 닫고 start.bat 을 다시 켜 주세요.' : 'PC 워커가 꺼져 있습니다. worker 폴더의 start.bat 을 켜 주세요.')
+      ? (st.ready ? 'PC 워커 연결됨. 4K 카메라 원본과 긴 영상도 됩니다.' : st.perm === 'denied' ? '브라우저가 PC 워커 연결을 막고 있습니다. 주소창 왼쪽 아이콘을 눌러 로컬 네트워크(이 기기의 앱) 접근을 허용으로 바꾸고 새로고침해 주세요.' : st.perm === 'prompt' ? 'PC 워커에 연결하는 중… 브라우저가 접근을 물으면 허용을 눌러 주세요.' : st.old ? 'PC 워커가 옛 버전입니다. 워커 창을 닫고 start.bat 을 다시 켜 주세요.' : 'PC 워커가 꺼져 있습니다. worker 폴더의 start.bat 을 켜 주세요.')
       : (ok ? '설치 없이 이 브라우저에서 만듭니다. 영상은 올라가지 않고, 말소리만 글자로 바꾸려고 서버에 보냅니다.' + (st.left != null ? ' 오늘 무료 받아쓰기 ' + st.left + '번 남음 (1분 30초에 1번).' : '') : '이 브라우저에서는 만들 수 없습니다. 크롬이나 엣지 최신 버전에서 열어 주세요.');
     st.ok = ok; 
     paintBtns();
@@ -108,10 +118,10 @@
     $('adBar').parentNode.setAttribute('aria-valuenow', Math.round(p));
   }
   function halt() { if (st.stop) throw new Error('취소했습니다.'); }
-  function begin(kind) { st.busy = kind; st.stop = false; stopVoice(); say('adErr', ''); say('adErr2', ''); paintFiles(); paintEngine(); }
+  function begin(kind) { $('adUseW').classList.add('hidden'); st.busy = kind; st.stop = false; stopVoice(); say('adErr', ''); say('adErr2', ''); paintFiles(); paintEngine(); }
   function finish(e, where) {
     if (e) { if (root.console) console.warn('[ad]', e); say(where || 'adErr', errText(e), !/취소했습니다/.test(e.message)); }
-    st.busy = ''; st.left = undefined; loop(); $('adProg').classList.add('hidden'); st.files.forEach(function (x) { if (x.state === 'run') x.state = e ? 'err' : 'ok'; }); paintFiles(); paintEngine(); paintLines();
+    st.busy = ''; st.left = undefined; loop(); $('adUseW').classList.toggle('hidden', !(e && e.code === 'CODEC' && eng().name === 'browser')); $('adProg').classList.add('hidden'); st.files.forEach(function (x) { if (x.state === 'run') x.state = e ? 'err' : 'ok'; }); paintFiles(); paintEngine(); paintLines();
   }
 
   async function analyzeAll() {
@@ -383,6 +393,10 @@
   function init() {
     if (!$('viewAd')) return;
     BGMS.forEach(function (b) { var n = mk('button', '', b[1]); n.type = 'button'; n.setAttribute('data-v', b[0]); $('adBgm').appendChild(n); });
+    $('adUseW').addEventListener('click', async function () {
+      if (st.busy) return; this.classList.add('hidden'); st.pin = 'worker'; paintEngine(); await ping(); if (!st.ready) await ping();
+      if (st.ready && st.pin === 'worker' && st.files.length) go(); else this.classList.remove('hidden');
+    });
     group($('adMode'), setMode); group($('adEngine'), function (v) { if (st.busy) return; st.pin = v; paintEngine(); if (v === 'worker') ping(); });
     $('adFile').addEventListener('change', function () { addFiles(this.files); this.value = ''; });
     var dz = $('adDrop');
