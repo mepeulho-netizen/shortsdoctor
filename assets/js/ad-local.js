@@ -137,6 +137,7 @@
   /* ================= 자막 그리기 ================= */
   var COL = { w: '#fff', y: '#FFF500', r: '#FF2A12', Y: '#FFF500', R: '#FF2A12' };
   function face(st, heavy) {
+    if (heavy === 'bold') return { w: ['700', 'Pretendard', 80, 5], y: ['700', 'Pretendard', 98, 6], r: ['700', 'Pretendard', 104, 6], Y: ['400', 'Black Han Sans', 128, 9], R: ['400', 'Black Han Sans', 124, 10] }[st];      // 대본 방식: 실제 완성 광고에서 쓴 크기
     if (st === 'Y' || st === 'R') return ['400', 'Black Han Sans', 118, 9];
     if (heavy) return ['400', 'Black Han Sans', st === 'w' ? 78 : 88, 7];
     return st === 'w' ? ['500', 'Pretendard', 58, 2] : ['800', 'Pretendard', 76, 4];
@@ -209,16 +210,19 @@
     var D = (T + en) / fps, V = T / fps, ctx = new OfflineAudioContext(2, Math.ceil(D * 48000), 48000);
     var lim = ctx.createDynamicsCompressor(); lim.threshold.value = -3; lim.ratio.value = 20; lim.knee.value = 0; lim.attack.value = 0.001; lim.release.value = 0.06; lim.connect(ctx.destination);
     var voiced = false;
-    if (!spec.mute) {
-      var vo = await voiceTrack(pl.sounds, fps, D, mb), L = vo.any ? lufs(vo) : -120;
-      if (L > -60) {
-        voiced = true; var vs = ctx.createBufferSource(), vg = ctx.createGain(); vs.buffer = vo; vg.gain.value = db(clamp(-16 - L, -20, 26)); vs.connect(vg); vg.connect(lim); vs.start();
-      }
+    function lay(b, target, top) {
+      var L = lufs(b); if (L <= -60) return false;
+      var vs = ctx.createBufferSource(), vg = ctx.createGain(); vs.buffer = b; vg.gain.value = db(clamp(target - L, -30, top)); vs.connect(vg); vg.connect(lim); vs.start(); return true;
     }
+    if (!spec.mute && pl.sounds.length) { var vo = await voiceTrack(pl.sounds, fps, D, mb); if (vo.any) voiced = lay(vo, -16, 26); }
+    if (spec.vo) voiced = lay(spec.vo, -16, 26) || voiced;      // 나레이션
+    if (pl.amb && pl.amb.length) { var am = await voiceTrack(pl.amb, fps, D, mb); if (am.any) lay(am, voiced ? -29 : -22, 20); }      // 현장 소리
+    var duck = voiced && spec.pl && !spec.vo;      // 나레이션 없이 실제 말만 있으면, 말하는 동안만 음악을 줄인다
     if (spec.bgm) {
-      var bb = await buffer(spec.bgm), bl = lufs(bb), bs = ctx.createBufferSource(), bg = ctx.createGain(), lv = db((voiced ? -30 : -16) - bl);
+      var bb = await buffer(spec.bgm), bl = lufs(bb), bs = ctx.createBufferSource(), bg = ctx.createGain(), lv = db((!voiced || duck ? -16 : spec.vo ? -27 : -30) - bl);
       bs.buffer = bb; bs.loop = true; bs.connect(bg); bg.connect(lim);
       bg.gain.setValueAtTime(lv, 0);
+      if (duck) pl.sounds.forEach(function (q) { var a = q.at / fps, b = a + q.n / fps, lo = lv * db(-13); bg.gain.setValueAtTime(lv, Math.max(0, a - 0.15)); bg.gain.linearRampToValueAtTime(lo, a + 0.02); bg.gain.setValueAtTime(lo, Math.max(a + 0.03, b - 0.05)); bg.gain.linearRampToValueAtTime(lv, b + 0.2); });
       if (en && voiced) { bg.gain.setValueAtTime(lv, V); bg.gain.linearRampToValueAtTime(lv * 2.2, V + 0.3); }
       var top = en && voiced ? lv * 2.2 : lv; bg.gain.setValueAtTime(top, Math.max(0, D - 0.85)); bg.gain.linearRampToValueAtTime(0, D);
       bs.start();
@@ -226,8 +230,10 @@
     if (spec.sfx) {
       var hits = [];
       pl.shots.forEach(function (s) {
-        var t = s.at / fps; if (s.punch) hits.push(['whoosh', t - 0.12, 0.17]);
-        var m = { R: ['boom', t, 0.5], r: ['boom', t, 0.3], Y: ['ding', t, 0.16], y: ['pop', t, 0.2] }[s.st]; if (m) hits.push(m);
+        if (s.punch) hits.push(['whoosh', s.at / fps - 0.12, 0.17]);
+      });
+      (pl.caps || pl.shots).forEach(function (s) {
+        var t = s.at / fps, m = { R: ['boom', t, 0.5], r: ['boom', t, 0.3], Y: ['ding', t, 0.16], y: ['pop', t, 0.2] }[s.st]; if (m) hits.push(m);
       });
       if (en) hits.push(['whoosh', V - 0.15, 0.22], ['ding', V + 0.1, 0.16]);
       var bank = {};
@@ -250,6 +256,30 @@
     if (lo <= 34 || hi >= 205 || hi - lo < 30) return '';
     var gain = Math.min(2, 215 / (hi - lo)), ct = 1 - (12 - lo * gain) / 127.5;
     return 'brightness(' + (gain / ct).toFixed(3) + ') contrast(' + ct.toFixed(3) + ') saturate(1.3)';
+  }
+
+  /* ================= 장면 한 장 그리기 (렌더와 미리보기가 함께 쓴다) ================= */
+  var small = canvas(54, 96), sg = small.getContext('2d'), vig = null;
+  function vignette() {
+    if (vig) return vig; vig = canvas(W, H); var vg = vig.getContext('2d');
+    var gr = vg.createRadialGradient(0, 0, 0.42, 0, 0, 1.12); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.72)');
+    vg.translate(W / 2, H / 2); vg.scale(W * 0.72, H * 0.6); vg.fillStyle = gr; vg.fillRect(-1, -1, 2, 2); return vig;
+  }
+  function picture(g, img, iw, ih, sh, k, spec) {
+    var gf = spec.look && sh.x.grade && 'filter' in g ? sh.x.grade : 'none'; if ('filter' in g) g.filter = gf;
+    var asp = iw / ih, f = spec.plain ? [0.5, 0.4, asp < 0.62 ? 1 : 0] : sh.f || [0.5, 0.4, 1.1];
+    if (!f[2]) {
+      var z0 = Math.max(54 / iw, 96 / ih); sg.drawImage(img, (54 - iw * z0) / 2, (96 - ih * z0) / 2, iw * z0, ih * z0);
+      g.drawImage(small, 0, 0, W, H); if (gf !== 'none') g.filter = 'none'; g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, 0, W, H); if (gf !== 'none') g.filter = gf;
+      var m = Math.min(W / iw, H / ih) * (spec.plain ? 1 : Math.min(1.22, sh.z)); g.drawImage(img, (W - iw * m) / 2, (H - ih * m) / 2, iw * m, ih * m);
+    } else {
+      var z = spec.plain ? 1 : Math.max(1, clamp(f[2], 1, 2.6) * sh.z), sw = Math.min(sh.x.media.w, sh.x.media.h * 0.5625); if (!sh.free) z = Math.min(z, Math.max(1.35, sw / W * 1.45));
+      var pre = sh.punch && !spec.plain && z * 0.87 >= 1 ? 0.87 : 1, e = 1 - Math.pow(1 - Math.min(k / 5, 1), 3);
+      var q = z * (pre + (1 - pre) * e) * (spec.plain ? 1 : 1 + 0.04 * k / sh.n), b = win(Math.max(1, q), f[0], f[1], asp);
+      g.drawImage(img, b[0] * iw, b[1] * ih, b[2] * iw, b[3] * ih, 0, 0, W, H);
+    }
+    if (gf !== 'none') g.filter = 'none';
+    if (!spec.plain && /r/i.test(sh.st)) { g.globalAlpha = sh.st === 'R' ? 1 : 0.7; g.drawImage(vignette(), 0, 0); g.globalAlpha = 1; }
   }
 
   /* ================= 엔진 1: 브라우저 ================= */
@@ -397,16 +427,14 @@
     render: async function (spec, on) {
       stop = false; var t00 = performance.now(), mb = await lib(), fps = 30; on(1, '준비하는 중…');
       for (var i = 0; i < spec.clips.length; i++) await media(spec.clips[i].x);
-      var pl = plan(spec.clips, fps), shots = pl.shots, T = pl.T; if (!T) throw new Error('쓸 대사를 하나 이상 골라 주세요.');
-      var heavy = spec.style === 'hook', all = shots.map(function (s) { return s.t; }).join('') + spec.ending.line1 + spec.ending.line2;
-      await Promise.all([["500 60px Pretendard"], ["800 60px Pretendard"], ["400 60px 'Black Han Sans'"]].map(function (f) { return doc.fonts.load(f[0], all || '가').catch(function () {}); }));
+      var pl = spec.pl || plan(spec.clips, fps), shots = pl.shots, T = pl.T; if (!T) throw new Error('쓸 대사를 하나 이상 골라 주세요.');
+      var heavy = spec.style === 'bold' ? 'bold' : spec.style === 'hook', caps = pl.caps, ci = 0, all = (caps || shots).map(function (s) { return s.t; }).join('') + spec.ending.line1 + spec.ending.line2;
+      await Promise.all([["500 60px Pretendard"], ["700 60px Pretendard"], ["800 60px Pretendard"], ["400 60px 'Black Han Sans'"]].map(function (f) { return doc.fonts.load(f[0], all || '가').catch(function () {}); }));
       var endM = spec.ending.file ? await openFile(spec.ending.file) : null, en = endM ? Math.round(Math.min(6, endM.dur) * fps) : spec.ending.line1 || spec.ending.line2 ? Math.round(3.2 * fps) : 0;
       on(3, '소리 다듬는 중…');
       var audio = await mixAudio(spec, pl, fps, T, en, mb); halt();
 
-      var cv = canvas(W, H), g = cv.getContext('2d', { alpha: false }), small = canvas(54, 96), sg = small.getContext('2d'), vig = canvas(W, H), vg = vig.getContext('2d');
-      var gr = vg.createRadialGradient(0, 0, 0.42, 0, 0, 1.12); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.72)');
-      vg.translate(W / 2, H / 2); vg.scale(W * 0.72, H * 0.6); vg.fillStyle = gr; vg.fillRect(-1, -1, 2, 2);
+      var cv = canvas(W, H), g = cv.getContext('2d', { alpha: false });
       g.imageSmoothingQuality = 'high';
       var br = 12e6, vc = null;
       for (var cd of ['avc', 'hevc', 'vp9']) if (await mb.canEncodeVideo(cd, { width: W, height: H, bitrate: br, frameRate: fps })) { vc = cd; break; }
@@ -423,22 +451,7 @@
           if (!o.sinks.r) { var up = o.w / o.h < 0.8 ? 1.7 : 2.2; o.sinks.r = new mb.CanvasSink(o.vt, { height: Math.min(o.h, Math.round(H * (o.w / o.h < 0.8 ? up : 1.2))), poolSize: 3 }); }
           return o.sinks.r;
         }
-        function paint(img, iw, ih, sh, k) {
-          var gf = spec.look && sh.x.grade && 'filter' in g ? sh.x.grade : 'none'; if ('filter' in g) g.filter = gf;
-          var asp = iw / ih, f = spec.plain ? [0.5, 0.4, asp < 0.62 ? 1 : 0] : sh.f || [0.5, 0.4, 1.1];
-          if (!f[2]) {
-            var z0 = Math.max(54 / iw, 96 / ih); sg.drawImage(img, (54 - iw * z0) / 2, (96 - ih * z0) / 2, iw * z0, ih * z0);
-            g.drawImage(small, 0, 0, W, H); if (gf !== 'none') g.filter = 'none'; g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, 0, W, H); if (gf !== 'none') g.filter = gf;
-            var m = Math.min(W / iw, H / ih) * (spec.plain ? 1 : Math.min(1.22, sh.z)); g.drawImage(img, (W - iw * m) / 2, (H - ih * m) / 2, iw * m, ih * m);
-          } else {
-            var z = spec.plain ? 1 : Math.max(1, clamp(f[2], 1, 2.6) * sh.z), sw = Math.min(sh.x.media.w, sh.x.media.h * 0.5625); z = Math.min(z, Math.max(1.35, sw / W * 1.45));
-            var pre = sh.punch && !spec.plain && z * 0.87 >= 1 ? 0.87 : 1, e = 1 - Math.pow(1 - Math.min(k / 5, 1), 3);
-            var q = z * (pre + (1 - pre) * e) * (spec.plain ? 1 : 1 + 0.04 * k / sh.n), b = win(Math.max(1, q), f[0], f[1], asp);
-            g.drawImage(img, b[0] * iw, b[1] * ih, b[2] * iw, b[3] * ih, 0, 0, W, H);
-          }
-          if (gf !== 'none') g.filter = 'none';
-          if (!spec.plain && /r/i.test(sh.st)) { g.globalAlpha = sh.st === 'R' ? 1 : 0.7; g.drawImage(vig, 0, 0); g.globalAlpha = 1; }
-        }
+        function paint(img, iw, ih, sh, k) { picture(g, img, iw, ih, sh, k, spec); }
         var fr = 0, tick = performance.now();
         for (var si = 0; si < shots.length; si++) {
           var sh = shots[si], o = sh.x.media, ts = [], layer = sh.t && !spec.plain ? capLayer(sh.t, sh.st, heavy) : null;
@@ -448,10 +461,15 @@
             halt(); if (w) last = w.canvas; if (!last) { k++; continue; }
             paint(last, last.width, last.height, sh, k);
             if (layer && sh.at + k < sh.end) drawCap(g, layer, sh, k, fps);
+            if (caps) {      // 대본 방식: 자막과 컷이 따로 움직인다
+              while (ci < caps.length && caps[ci].end <= fr) ci++;
+              var cp = caps[ci]; if (cp && cp.at <= fr && cp.t) drawCap(g, cp.layer || (cp.layer = capLayer(cp.t, cp.st, heavy)), cp, fr - cp.at, fps);
+            }
             if (spec.title) g.drawImage(spec.title, 0, 0);
             await vs.add(fr / fps, 1 / fps); fr++; k++;
             if (performance.now() - tick > 250) { tick = performance.now(); on(6 + 90 * fr / (T + en), '영상 만드는 중… ' + Math.round(100 * fr / (T + en)) + '%'); await breathe(); }
           }
+          if (caps && !shots.slice(si + 1).some(function (q) { return q.x === sh.x; })) o.sinks.r = null;      // 영상이 30개여도 메모리가 쌓이지 않게
           while (fr < sh.at + sh.n) { await vs.add(fr / fps, 1 / fps); fr++; }
         }
         if (en) {
@@ -517,5 +535,6 @@
     }
   };
 
-  root.SD_ENGINE = { browser: browser, worker: worker, quota: quota, aim: aim, faces: faces, plan: plan, win: win, lufs: lufs, gradeOf: gradeOf, packs: packs, ZOOM: ZOOM, capY: capY };
+  root.SD_ENGINE = { browser: browser, worker: worker, quota: quota, aim: aim, faces: faces, plan: plan, win: win, lufs: lufs, gradeOf: gradeOf, packs: packs, ZOOM: ZOOM, capY: capY,
+    kit: { lib: lib, media: media, openFile: openFile, canvas: canvas, clamp: clamp, breathe: breathe, buffer: buffer, pcm16k: function (o) { stop = false; return pcm16k(o); }, wav: wav, picture: picture, capLayer: capLayer, drawCap: drawCap } };
 })(window);

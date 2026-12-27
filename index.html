@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="assets/css/v5.css?v=5.0.0">
 <link rel="stylesheet" href="assets/css/v6.css?v=6.1.0">
 <link rel="stylesheet" href="assets/css/v7.css?v=7.1.0">
-<link rel="stylesheet" href="assets/css/ad.css?v=8.0.4">
+<link rel="stylesheet" href="assets/css/ad.css?v=8.1.0">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -79,7 +79,7 @@
         <span class="tab-new">NEW</span>
       </button>
       <button type="button" class="tab-btn" data-tab-btn="ad">
-        <svg width="15" height="15" aria-hidden="true"><use href="#i-play"/></svg>광고 영상 만들기
+        <svg width="15" height="15" aria-hidden="true"><use href="#i-play"/></svg>광고/릴스 쇼츠만들기
         <span class="tab-new">NEW</span>
       </button>
       <button type="button" class="tab-btn" data-tab-btn="seed">
@@ -552,7 +552,7 @@
             </div>
             <p style="height:14px"></p>
             <button type="button" class="ed-gen" id="edGen" disabled>쇼츠 MP4 생성</button>
-            <button type="button" class="btn btn-outline btn-block" id="edToAd" style="margin-top:10px">이 편집으로 광고 영상 만들기</button>
+            <button type="button" class="btn btn-outline btn-block" id="edToAd" style="margin-top:10px">이 편집으로 광고 쇼츠 만들기</button>
             <p class="ed-hint">고른 구간과 제목을 그대로 넘겨 광고 자막, 확대, 효과음을 입힙니다.</p>
             <div class="ed-progress" id="edProgress">
               <div class="ed-progress-track"><div class="ed-progress-fill" id="edProgressFill"></div></div>
@@ -643,17 +643,76 @@
   </section>
 
   <!-- ============================ 5. 협찬 유망주 찾기 ============================ -->
-  <!-- ============================ 광고 영상 만들기 ============================ -->
+  <!-- ============================ 광고/릴스 쇼츠만들기 ============================ -->
   <section id="viewAd" class="view hidden">
     <div class="wrap">
       <div class="search-hero ad-hero">
-        <h1>원본만 넣으세요.<br><strong>광고 영상</strong>이 나옵니다</h1>
-        <p class="lead">잘 나온 대사를 고르고, 자막과 확대, 음악, 효과음까지 넣어 세로 영상으로 완성합니다.</p>
+        <h1>광고/릴스 <strong>쇼츠만들기</strong></h1>
+        <p class="lead">찍어 둔 영상을 넣으면 자막, 확대, 목소리, 음악, 효과음까지 넣어 세로 영상으로 완성합니다. 설치 없이 이 화면에서 만듭니다.</p>
       </div>
       <div class="ad-mode" id="adMode" role="group" aria-label="만드는 방식">
-        <button type="button" data-v="auto"><b>원본만 넣기</b><span>촬영본을 넣으면 끝. 고르기부터 자막까지 알아서 합니다.</span></button>
+        <button type="button" data-v="script"><b>영상 + 대본<em class="sc-new">추천</em></b><span>말이 없는 영상 여러 개도 됩니다. 대본을 쓰면 장면과 자막을 맞춰 줍니다.</span></button>
+        <button type="button" data-v="auto"><b>말하는 영상만 넣기</b><span>카메라 보고 말한 촬영본에서 잘 나온 대사를 골라 줍니다.</span></button>
         <button type="button" data-v="edit"><b>편집하고 넣기</b><span>쇼츠닥터에서 한 번 편집한 뒤 넣으면, 조금 더 원하는 영상에 가깝습니다.</span></button>
         <button type="button" data-v="shorts"><b>긴 영상을 숏폼 3개로</b><span>긴 영상 하나에서 서로 다른 내용으로 3개를 뽑습니다.</span></button>
+      </div>
+      <div id="scBox">
+        <section class="ad-step sc-step">
+          <h2>1. 영상 넣기 <span class="ad-sum" id="scCount"></span></h2>
+          <p>최대 30개. 영상은 어디에도 올라가지 않고 이 컴퓨터 안에서만 씁니다.</p>
+          <div class="ad-step-body">
+            <label class="ad-drop" id="scDrop"><b>영상 고르기</b><span>여러 개를 한 번에 고르거나 끌어다 놓으세요</span><input class="sr-only" type="file" id="scFile" accept="video/*,.mkv" multiple></label>
+            <p class="ad-msg" id="scMsg" role="status"></p>
+            <div class="sc-clips" id="scClips"></div>
+            <p class="ad-capnote hidden" id="scOrder">대본은 1번 영상부터 차례로 나뉩니다. 순서가 다르면 ◀ ▶ 로 옮기세요. 나중에 문장마다 따로 고를 수도 있습니다.</p>
+          </div>
+        </section>
+        <section class="ad-step sc-step">
+          <h2>2. 대본 쓰기</h2>
+          <p>한 줄에 한 문장씩 적으세요. 언제든 고쳐서 다시 만들 수 있습니다.</p>
+          <div class="ad-step-body">
+            <div class="sc-tools"><button type="button" class="ad-x" data-frame="shop">매장·시술 틀 넣기</button><button type="button" class="ad-x" data-frame="item">제품 틀 넣기</button><button type="button" class="ad-x" id="scReal">영상 속 실제 말 넣기</button></div>
+            <label class="sr-only" for="scText">대본</label>
+            <textarea class="sc-text" id="scText" maxlength="2500" placeholder="첫 문장에서 고민을 물어보세요&#10;그다음 문제를 보여 주고&#10;어떻게 해결하는지 순서대로 적은 뒤&#10;결과와 링크 안내로 끝내면 좋습니다"></textarea>
+            <p class="ad-sum" id="scSum"></p>
+          </div>
+        </section>
+        <section class="ad-step sc-step">
+          <h2>3. 목소리와 음악</h2>
+          <div class="ad-step-body">
+            <div class="ad-field"><b>목소리</b><div class="ad-chips" id="scVoice"></div></div>
+            <div id="scAi">
+              <div class="ad-field"><b>누구 목소리로 할까요?</b><div class="ad-chips" id="scWho"></div></div>
+              <div class="ad-field"><b>말 빠르기</b><div class="ad-chips" id="scSpeed"></div><small id="scAiNote"></small>
+              <small>AI 목소리는 Supertonic 모델로 만듭니다. 다른 사람인 척하거나 속이는 데 쓰면 안 됩니다. <a href="https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE" target="_blank" rel="noopener">사용 조건 보기</a></small></div>
+            </div>
+            <p class="ad-capnote hidden" id="scRecTip">아래 장면 목록에서 문장마다 녹음 단추를 누르고 읽으면 됩니다.</p>
+            <div class="ad-field"><b>배경음악</b><div class="ad-chips" id="scBgm"></div></div>
+            <div class="ad-field"><label class="ad-check"><input type="checkbox" id="scSfx" checked><span>효과음 넣기</span></label>
+            <label class="ad-check" style="margin-top:12px"><input type="checkbox" id="scRoom"><span>영상 속 현장 소리도 작게 깔기 (영상에 다른 사람 말소리가 있으면 꺼 두세요)</span></label></div>
+          </div>
+        </section>
+        <section class="ad-step sc-step hidden" id="scEdit">
+          <h2>4. 장면과 자막 고치기 (선택)</h2>
+          <p>그대로 만들어도 됩니다. 장면을 누르면 다른 영상으로 바꿀 수 있습니다.</p>
+          <div class="ad-step-body sc-grid">
+            <div id="scLines"></div>
+            <aside class="sc-side">
+              <div class="sc-phone empty" id="scPhone"><canvas id="scCv" width="1080" height="1920" role="img" aria-label="고른 자막의 장면 미리보기"></canvas></div>
+              <div class="sc-tool" id="scTool">
+                <p class="ad-tip">화면을 누르면 그곳이 가운데로 옵니다.</p>
+                <div class="sc-picks" id="scPick" role="group" aria-label="이 자막에 쓸 영상"></div>
+                <label class="ad-zoom" for="scStart">시작 <input type="range" id="scStart" min="0" max="10" step="0.1"></label>
+                <label class="ad-zoom" for="scZoom">크기 <input type="range" id="scZoom" min="1" max="2.6" step="0.05"></label>
+                <label class="ad-check ad-tip"><input type="checkbox" id="scFit"><span>잘리지 않게 전체 보이기</span></label>
+              </div>
+            </aside>
+          </div>
+        </section>
+        <p class="ad-msg" id="scErr" role="alert"></p>
+        <button type="button" class="btn btn-primary btn-block" id="scGo" style="margin-top:16px">광고 쇼츠 만들기</button>
+        <div class="ad-prog hidden" id="scProg"><div class="ad-prow"><span id="scPm" role="status"></span><b id="scPct"></b></div><div class="ad-bar" role="progressbar" aria-label="진행률" aria-valuemin="0" aria-valuemax="100"><i id="scBar"></i></div><div class="ad-prow"><span>이 창을 열어 두세요. 다른 탭을 봐도 됩니다.</span><button type="button" class="ad-x" id="scCancel">취소</button></div></div>
+        <div class="ad-outs hidden" id="scOut"></div>
       </div>
       <section class="ad-step ad-first">
         <h2 id="adStepT">촬영한 영상 넣기</h2>
@@ -662,7 +721,7 @@
           <div class="ad-field" id="adLenBox"><b>영상 길이</b><div class="ad-chips" id="adLen"></div></div>
           <div class="ad-field hidden" id="adEditBox">
             <button type="button" class="btn btn-outline" id="adToEdit">편집 스튜디오에서 구간 고르기</button>
-            <small>구간을 고른 뒤 "이 편집으로 광고 영상 만들기"를 누르면 여기로 이어집니다. 이미 편집한 파일이 있으면 아래에 넣으세요.</small>
+            <small>구간을 고른 뒤 "이 편집으로 광고 쇼츠 만들기"를 누르면 여기로 이어집니다. 이미 편집한 파일이 있으면 아래에 넣으세요.</small>
             <label class="ad-check" style="margin-top:12px"><input type="checkbox" id="adPlain"><span>넣을 파일에 자막이 이미 들어 있어요 (자막과 확대 없이 제목, 음악, 마무리만 더합니다)</span></label>
           </div>
           <label class="ad-drop" id="adDrop"><b>영상 고르기</b><span>눌러서 고르거나 여기로 끌어다 놓으세요</span>
@@ -919,8 +978,11 @@
 <script src="assets/js/editor.js?v=7.0.0"></script>
 <script src="assets/js/pcworker.js?v=8.0.0"></script>
 <script src="assets/js/ad-brain.js?v=8.0.4"></script>
-<script src="assets/js/ad-local.js?v=8.0.5"></script>
-<script src="assets/js/ad.js?v=8.0.7"></script>
-<script src="assets/js/app.js?v=8.0.0"></script>
+<script src="assets/js/ad-local.js?v=8.1.0"></script>
+<script src="assets/js/join.js?v=8.1.0"></script>
+<script src="assets/js/ad-voice.js?v=8.1.0"></script>
+<script src="assets/js/ad-script.js?v=8.1.0"></script>
+<script src="assets/js/ad.js?v=8.1.0"></script>
+<script src="assets/js/app.js?v=8.1.0"></script>
 </body>
 </html>

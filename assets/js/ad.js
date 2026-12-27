@@ -1,5 +1,5 @@
 /* =====================================================================
-   쇼츠닥터 v8 · 광고 영상 만들기 (화면)
+   쇼츠닥터 v8 · 광고/릴스 쇼츠만들기 (화면)
    ---------------------------------------------------------------------
    영상 넣기 → 대사 고르기 → 얼굴 맞추기 → 렌더까지 한 번에 하고, 그다음에 다듬는다.
      auto   원본만 넣기            edit  편집한 것 넣기          shorts  긴 영상 → 숏폼 3개
@@ -72,7 +72,9 @@
 
   /* ---------------- 방식 고르기 ---------------- */
   function setMode(m) {
-    if (st.busy) return;
+    var SC = root.SD_SCRIPT; if (st.busy || (SC && SC.state.busy)) return;
+    $('viewAd').classList.toggle('sc', m === 'script');      // 영상 + 대본 방식은 ad-script.js 가 맡는다
+    if (m === 'script') { $('adMode').querySelectorAll('button').forEach(function (b) { var on = b.getAttribute('data-v') === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); st.mode = m; return; }
     st.mode = m;
     $('adMode').querySelectorAll('button').forEach(function (b) { var on = b.getAttribute('data-v') === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
     $('adStepT').textContent = COPY[m][0]; $('adStepD').textContent = COPY[m][1];
@@ -136,9 +138,25 @@
         if (e.code === 'CODEC' && st.ready && eng().name === 'browser') { st.pin = 'worker'; paintEngine(); i--; continue; }     // 브라우저가 못 여는 원본은 워커로 넘긴다
         x.state = 'err'; throw n > 1 ? Object.assign(new Error(x.name + ': ' + errText(e)), { code: e.code }) : e;
       }
-      halt(); x.by = by; x.fi = i; x.count = x.takes.filter(function (t) { return t.pick; }).length; x.state = 'ok'; paintFiles();
+      halt(); unghost(x); x.by = by; x.fi = i; x.count = x.takes.filter(function (t) { return t.pick; }).length; x.state = 'ok'; paintFiles();
       if (!skip) await autoLook(x);
     }
+  }
+  /* 받아쓰기는 말이 없는 영상에서 '시청해 주셔서 감사합니다' 같은 말을 지어낸다 → 쓰지 않는다 */
+  var GHOST = /^((시청|구독|봐|들어)\S*\s*)*(감사합니다|고맙습니다)$|다음\s*(영상|시간)에\s*(서\s*)?(만나|봬|뵙)|구독과\s*좋아요|(자막|번역)\s*(제공|제작|by)|^(MBC|KBS|SBS|YTN)\s*뉴스/;
+  function unghost(x) {
+    var talk = x.takes.filter(function (t) { return t.pick; }), sec = sum(talk);
+    x.takes.forEach(function (t) { if (GHOST.test(String(t.text || '').replace(/[.!?,~]/g, '').trim()) && (talk.length <= 3 || sec < (x.duration || 0) * 0.25)) { t.pick = false; t.kind = 'quiet'; t.reason = '영상에 없는 말로 보여 뺐습니다'; } });
+  }
+  /* 영상 여러 개인데 쓸 말이 거의 없으면 대본 방식이 맞다 */
+  function quiet() {
+    if (st.mode !== 'auto' || st.files.length < 3 || !root.SD_SCRIPT) return false;
+    var say = 0, all = 0, few = 0; st.files.forEach(function (x) { var s = sum(x.takes.filter(function (t) { return t.pick; })); say += s; all += x.duration || 0; if (s < Math.min(3, (x.duration || 0) * 0.3)) few++; });
+    return few >= st.files.length * 0.6 && say < all * 0.35;
+  }
+  function toScript() {
+    var fs = st.files.map(function (x) { return x.f; }); setMode('script'); $('viewAd').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    root.SD_SCRIPT.add(fs); if (root.SD_UI) root.SD_UI.toast('말이 거의 없는 영상이라 "영상 + 대본" 방식으로 옮겼습니다. 대본을 적어 주세요.', 'ok');
   }
   function mine(t, x) { return Object.assign({}, t, { file: x, fi: x.fi, cues: t.cues.map(function (c) { return Object.assign({}, c); }) }); }
   function copy(l) { return mine(l, l.file); }
@@ -181,9 +199,12 @@
 
   async function go() {
     if (st.busy || !st.files.length || !st.ok) return;
+    if (root.SD_JOIN && !(await root.SD_JOIN.need())) { say('adErr', '가입하면 바로 만들 수 있습니다.'); return; }
+    if (st.busy || !st.files.length) return;
     begin('go'); clearOuts(); $('adStudio').classList.add('hidden'); prog(1, '시작하는 중…');
     try {
-      await analyzeAll(); build(); halt();
+      await analyzeAll(); if (quiet()) { finish(null); toScript(); return; }
+      build(); halt();
       var cut = st.files.filter(function (x) { return x.by === 'browser' && x.upto; })[0];
       if (cut) say('adErr', '오늘 남은 무료 받아쓰기로는 앞부분 ' + Math.floor(cut.upto / 60) + '분 ' + Math.round(cut.upto % 60) + '초까지만 쓸 수 있어서, 그 안에서 만들었습니다. 전체를 쓰려면 "PC 워커" 방식을 골라 주세요.');
       var u = $('adTitle0').value.trim(); if (u && st.mode !== 'shorts' && !st.projs[0].title) st.projs[0].title = u;
@@ -426,7 +447,7 @@
     var ee = $('edToAd'); if (ee) ee.addEventListener('click', fromEditor);
     doc.addEventListener('visibilitychange', function () { if (!doc.hidden) loop(); });
     root.addEventListener('beforeunload', function (e) { if (st.busy) { e.preventDefault(); e.returnValue = ''; } });
-    setMode('auto'); paintFiles(); paintEngine(); loop();
+    setMode('auto'); setMode('script'); paintFiles(); paintEngine(); loop();
   }
   root.SD_AD = { onShow: loop, state: st, addFiles: addFiles, setMode: setMode, fromEditor: fromEditor, go: go };
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', init); else init();

@@ -1,4 +1,4 @@
-/* 쇼츠닥터 v8 · 광고 영상 만들기 */
+/* 쇼츠닥터 v8 · 광고/릴스 쇼츠만들기 */
 .ad-hero { padding-bottom: 20px; }
 .ad-conn { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; padding: 8px 14px; border-radius: 12px; font-size: 13.5px; font-weight: 600; background: #FFF4E5; color: #8A5200; }
 .ad-conn i { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); flex: none; }
@@ -86,7 +86,7 @@
 .ad-bar i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .4s; }
 .ad-prow { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--body); font-variant-numeric: tabular-nums; }
 #viewAd > .wrap { padding-bottom: 56px; }
-.ad-mode { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.ad-mode { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 .ad-mode button { text-align: left; padding: 18px; border: 2px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--muted); font-size: 14px; line-height: 1.55; transition: border-color .15s, background .15s; }
 .ad-mode button:hover { border-color: var(--line-2); }
 .ad-mode button.on { border-color: var(--brand); background: #FFF6F8; }
@@ -141,4 +141,55 @@
   .ad-cue { margin-left: 0; }
   .ad-x, .ad-play, .ad-mv { min-height: 42px; min-width: 42px; }
 }
+.ad-mode .sc-new { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 99px; background: var(--brand); color: #fff; font-size: 11.5px; font-style: normal; vertical-align: 2px; }
+/* 영상 + 대본 */
+#viewAd.sc .ad-first:not(.sc-step), #viewAd.sc #adStudio, #viewAd.sc #adOuts, #viewAd.sc #adProg, #viewAd:not(.sc) #scBox { display: none; }
+#scAi { margin-top: 18px; }
+.sc-step + .sc-step { margin-top: 16px; }
+.sc-clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 10px; margin-top: 14px; }
+.sc-clip { position: relative; border-radius: 12px; overflow: hidden; background: #10151F; }
+.sc-clip img, .sc-clip em { display: grid; place-items: center; width: 100%; aspect-ratio: 9 / 13; object-fit: cover; color: #A9B4C6; font-size: 13px; font-style: normal; }
+.sc-clip.err { outline: 2px solid var(--red); }
+.sc-clip i, .sc-th i, .sc-pk i { position: absolute; top: 5px; left: 5px; min-width: 22px; padding: 1px 6px; border-radius: 7px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 12.5px; font-style: normal; font-weight: 700; text-align: center; }
+.sc-clip div { display: flex; }
+.sc-clip div button { flex: 1; min-height: 34px; border: 0; background: #1B2433; color: #fff; font-size: 12px; }
+.sc-clip div button + button { border-left: 1px solid #33405A; }
+.sc-clip div button:disabled { opacity: .4; }
+.sc-text { width: 100%; min-height: 260px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); padding: 14px 16px; background: #fff; color: var(--ink); font-size: 16.5px; line-height: 1.75; resize: vertical; }
+.sc-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.sc-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 26px; align-items: start; }
+.sc-line { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.sc-line:first-child { padding-top: 0; }
+.sc-line-h { display: flex; align-items: center; gap: 6px; }
+.sc-line-h b { flex: 1; min-width: 0; font-size: 14.5px; color: var(--ink); }
+.sc-line-h .ad-x { white-space: nowrap; }
+.sc-line-h .on { background: var(--ink); color: #fff; }
+.sc-line-h .need { border-color: var(--brand); color: var(--brand-ink, #C2183F); }
+.sc-cue { display: grid; grid-template-columns: 50px minmax(0, 1fr) 100px; gap: 8px; align-items: center; margin-top: 8px; padding: 4px; border-radius: 12px; }
+.sc-cue.cur { background: #FFE8EE; }
+.sc-th { position: relative; width: 50px; height: 62px; padding: 0; border: 0; border-radius: 9px; overflow: hidden; background: #10151F; }
+.sc-th img, .sc-pk img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.sc-th i { top: 3px; left: 3px; padding: 0 4px; font-size: 11.5px; }
+.sc-cue input, .sc-cue select, .sc-real select, .sc-real input { height: 44px; min-width: 0; border: 1px solid var(--line); border-radius: 9px; padding: 0 12px; background: #fff; color: var(--ink); }
+.sc-cue select { padding: 0 6px; font-size: 13.5px; }
+.sc-cue input.st-y, .sc-cue input.st-Y { background: #1B1F27; color: #FFF500; font-weight: 700; }
+.sc-cue input.st-r, .sc-cue input.st-R { background: #1B1F27; color: #FF5A47; font-weight: 700; }
+.sc-real { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: 13.5px; }
+.sc-real input { width: 84px; }
+.sc-side { position: sticky; top: 136px; }
+.sc-phone { position: relative; aspect-ratio: 9 / 16; border-radius: 26px; border: 7px solid #10151F; background: #10151F; overflow: hidden; cursor: crosshair; }
+.sc-phone canvas { display: block; width: 100%; height: 100%; }
+.sc-phone.empty canvas { visibility: hidden; }
+.sc-picks { display: flex; gap: 6px; margin-top: 8px; padding-bottom: 6px; overflow-x: auto; }
+.sc-pk { position: relative; flex: 0 0 54px; height: 72px; padding: 0; border: 3px solid transparent; border-radius: 10px; overflow: hidden; background: #10151F; }
+.sc-pk.on { border-color: var(--brand); }
+.sc-phone + p { margin-top: 10px; }
+.sc-tool label.ad-zoom { margin-top: 10px; }
+.jn { display: grid; gap: 8px; margin-top: 16px; }
+.jn > label:not(.ad-check) { margin-top: 6px; font-size: 14.5px; font-weight: 700; color: var(--ink); }
+.jn input:not([type=checkbox]), .jn select { height: 48px; border: 1px solid var(--line-2); border-radius: 12px; padding: 0 14px; background: #fff; color: var(--ink); }
+.jn .ad-check { margin-top: 8px; font-size: 14px; }
+@media (max-width: 1080px) { .ad-mode { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 900px) { .sc-grid { grid-template-columns: minmax(0, 1fr); } .sc-side { position: static; order: -1; } .sc-phone { max-width: 220px; margin: 0 auto; } }
+@media (max-width: 560px) { .ad-mode { grid-template-columns: 1fr; } .sc-line-h { flex-wrap: wrap; } .sc-line-h b { flex: 1 0 100%; } .sc-clip div button, .sc-line-h .ad-x { min-height: 42px; } }
 .ad-capnote { margin: 10px 0 0; font-size: 13px; line-height: 1.55; color: #64748b; }
