@@ -154,6 +154,7 @@
       st.projs = B.pickShorts(good, 3, { ideal: st.len.shorts, min: st.len.shorts * 0.55, max: Math.min(59, st.len.shorts * 1.45) }).map(function (s, i) {
         var ls = s.lines.map(copy); return { name: (B.titles(ls, 1)[0] || B.titles(ls, 1, true)[0] || nm + ' ' + (i + 1)).replace(/\n/g, ' '), title: '', lines: ls };
       });
+      if (!st.projs.length && st.files.some(function (x) { return x.by === 'browser' && x.upto; })) throw new Error('오늘 남은 무료 받아쓰기로는 영상 앞부분만 읽을 수 있어서 숏폼을 만들지 못했습니다. 내일 다시 하거나 "PC 워커" 방식을 써 주세요.');
       if (!st.projs.length) throw new Error('숏폼으로 나눌 만큼 이어지는 말이 없습니다. 말이 더 있는 영상을 넣어 주세요.');
       if (st.projs.length < 3) say('adErr', '말이 짧아서 ' + st.projs.length + '개만 나왔습니다.');
     } else if (st.mode === 'edit') {
