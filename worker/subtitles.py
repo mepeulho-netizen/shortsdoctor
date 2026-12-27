@@ -40,7 +40,7 @@ def read_wav(wav_path):
     return pcm.astype(np.float32) / 32768.0
 
 
-def transcribe_audio(cfg, root, audio, offset=0.0):
+def transcribe_audio(cfg, root, audio, offset=0.0, on_segment=None):
     """float32 16kHz 오디오 → 문장 목록 [{s, e, text, words:[{w,s,e}]}] (offset 을 더한 초)."""
     if audio is None or audio.size < 1600:
         return []
@@ -57,12 +57,15 @@ def transcribe_audio(cfg, root, audio, offset=0.0):
     )
     out = []
     for seg in segments:
+        if on_segment:
+            on_segment(float(seg.end))
         ws = []
         if seg.words:
             for x in seg.words:
                 t = (x.word or "").strip()
                 if t:
-                    ws.append({"w": t, "s": offset + float(x.start), "e": offset + float(max(x.end, x.start + 0.05))})
+                    ws.append({"w": t, "s": offset + float(x.start), "e": offset + float(max(x.end, x.start + 0.05)),
+                               "p": float(getattr(x, "probability", 1.0) or 0.0)})
         elif (seg.text or "").strip():
             # 단어 시각이 없으면 구간을 글자 수 비율로 나눈다
             toks = seg.text.strip().split()

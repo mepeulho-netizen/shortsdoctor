@@ -19,7 +19,7 @@
 <link rel="stylesheet" href="assets/css/v4.css?v=5.0.0">
 <link rel="stylesheet" href="assets/css/v5.css?v=5.0.0">
 <link rel="stylesheet" href="assets/css/v6.css?v=6.1.0">
-<link rel="stylesheet" href="assets/css/v7.css?v=7.0.2">
+<link rel="stylesheet" href="assets/css/v7.css?v=7.1.0">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -584,6 +584,19 @@
                 </div>
                 <label class="ed-pcw-check"><input type="checkbox" id="edPcwSubs" checked> 단어 강조 자동 자막 (PC에서 무료 음성 인식 · faster-whisper)</label>
                 <label class="ed-pcw-check"><input type="checkbox" id="edPcwDedupe" checked> 같은 말을 다시 한 부분(NG 테이크)은 앞 테이크를 자동 삭제</label>
+                <div class="ed-takes" id="edTakes">
+                  <div class="ed-takes-head">
+                    <div><b>잘 나온 대사만 고르기</b><p>여러 번 찍은 대사 중 잘 나온 것만 골라 이어 붙입니다. 무료예요.</p></div>
+                    <button type="button" class="btn btn-ghost" id="edTakesRun" disabled>대사 목록 만들기</button>
+                  </div>
+                  <p class="ed-takes-msg" id="edTakesMsg" role="status"></p>
+                  <div class="ed-takes-list" id="edTakesList"></div>
+                  <div class="ed-takes-foot" id="edTakesFoot">
+                    <b id="edTakesSum"></b>
+                    <button type="button" class="ed-pcw-link" id="edTakesReset">추천대로 되돌리기</button>
+                    <button type="button" class="ed-pcw-link" id="edTakesOff">목록 안 쓰기</button>
+                  </div>
+                </div>
                 <button type="button" class="ed-gen ed-pcw-btn" id="edPcwRun" disabled>PC 워커로 고화질 렌더링</button>
                 <button type="button" class="ed-pcw-link" id="edPcwCancel" style="display:none">취소</button>
                 <div class="ed-progress" id="edPcwProg">
@@ -796,7 +809,7 @@
 <script src="assets/js/bgm.js?v=7.0.1"></script>
 <script src="assets/js/style.js?v=7.0.0"></script>
 <script src="assets/js/editor.js?v=7.0.0"></script>
-<script src="assets/js/pcworker.js?v=7.0.0"></script>
+<script src="assets/js/pcworker.js?v=7.1.0"></script>
 <script src="assets/js/app.js?v=5.0.0"></script>
 </body>
 </html>

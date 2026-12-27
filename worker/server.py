@@ -11,8 +11,11 @@ API
   GET  /jobs/{id}              진행률·상태 (폴링)
   POST /jobs/{id}/cancel       취소
   GET  /jobs/{id}/result       완성 MP4 (?download=1 이면 저장 대화상자)
+  POST /analyze                대사 고르기: {key} → 작업 등록 (끝나면 /jobs/{id} 의 takes 에 대사 목록)
+  GET  /voice/{key}?s=초&e=초  대사 한 줄 미리 듣기 (분석한 원본만)
   GET  /frame/{key}?t=초       원본의 한 장면 JPEG (브라우저가 재생 못 하는 카메라 원본 미리보기용)
 """
+import io
 import json
 import os
 import queue
@@ -24,6 +27,7 @@ import threading
 import time
 import traceback
 import uuid
+import wave
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
@@ -35,8 +39,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response  # noqa: E402
 
 import ffutil  # noqa: E402
 import render  # noqa: E402
+import subtitles  # noqa: E402
+import takes  # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 def load_config():
@@ -49,7 +55,8 @@ DATA = os.path.join(ROOT, CFG.get("dataDir", "data"))
 UPLOADS = os.path.join(DATA, "uploads")
 JOBS_DIR = os.path.join(DATA, "jobs")
 OUTPUT = os.path.join(ROOT, CFG.get("outputDir", "output"))
-for d in (UPLOADS, JOBS_DIR, OUTPUT):
+TAKES_DIR = os.path.join(DATA, "takes")
+for d in (UPLOADS, JOBS_DIR, OUTPUT, TAKES_DIR):
     os.makedirs(d, exist_ok=True)
 
 ALLOWED = set(CFG.get("allowedOrigins") or [])
@@ -59,7 +66,7 @@ KEY_RX = re.compile(r"^[A-Za-z0-9_.-]{4,120}$")
 def cleanup_old():
     """keepDays 보다 오래된 업로드·작업 폴더를 지운다 (완성본 output/ 은 그대로)."""
     limit = time.time() - float(CFG.get("keepDays", 3)) * 86400
-    for base in (UPLOADS, JOBS_DIR):
+    for base in (UPLOADS, JOBS_DIR, TAKES_DIR):
         for name in os.listdir(base):
             p = os.path.join(base, name)
             try:
@@ -93,6 +100,11 @@ def _worker_loop():
             print("[%s] %s" % (jid[:6], str(line)[:300]), flush=True)
 
         try:
+            if job.get("kind") == "analyze":
+                job["takes"] = _analyze(job, set_progress, log)
+                if job["status"] != "cancelled":
+                    job["status"], job["progress"], job["message"] = "done", 100, "완료"
+                continue
             out = render.run_job(job, CFG, ROOT, UPLOADS, set_progress, log,
                                  lambda: job["status"] == "cancelled")
             # 완성본은 output/ 에도 사람이 알아볼 이름으로 남긴다
@@ -113,6 +125,42 @@ def _worker_loop():
             log(traceback.format_exc())
         finally:
             job["finishedAt"] = time.time()
+
+
+def _analyze(job, set_progress, log):
+    """원본의 말을 받아써서 쓸 대사를 고른다. 받아쓰기는 오래 걸려서 결과를 저장해 두고 다시 쓴다."""
+    key = job["key"]
+    wav = os.path.join(TAKES_DIR, key + ".wav")
+    cache = os.path.join(TAKES_DIR, key + ".json")
+    if not os.path.isfile(wav):
+        set_progress(3, "소리 꺼내는 중…")
+        ff = ffutil.find_tool("ffmpeg", CFG.get("ffmpeg"))
+        tmp = wav + ".part.wav"
+        ffutil.run([ff, "-y", "-i", _upath(key), "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
+                    "-c:a", "pcm_s16le", tmp])
+        os.replace(tmp, wav)
+    if job["status"] == "cancelled":
+        raise render.Cancelled()
+    audio = subtitles.read_wav(wav)
+    if os.path.isfile(cache):
+        with open(cache, encoding="utf-8") as f:
+            sents = json.load(f)
+    else:
+        total = max(1.0, len(audio) / 16000.0)
+        set_progress(8, "받아쓰는 중… (영상 길이만큼 걸릴 수 있어요)")
+
+        def on_seg(t):
+            if job["status"] == "cancelled":
+                raise render.Cancelled()
+            set_progress(8 + 88 * min(1.0, t / total), "받아쓰는 중… %d:%02d / %d:%02d" % (
+                t // 60, t % 60, total // 60, total % 60))
+        sents = subtitles.transcribe_audio(CFG, ROOT, audio, on_segment=on_seg)
+        with open(cache, "w", encoding="utf-8") as f:
+            json.dump(sents, f, ensure_ascii=False)
+    set_progress(97, "대사 고르는 중…")
+    out = takes.analyze(audio, sents)
+    log("대사 고르기: %d줄 중 %d줄 선택" % (len(out), sum(1 for x in out if x["pick"])))
+    return out
 
 
 threading.Thread(target=_worker_loop, daemon=True).start()
@@ -213,6 +261,38 @@ async def create_job(request: Request):
     return {"ok": True, "id": jid, "position": Q.qsize()}
 
 
+@app.post("/analyze")
+async def analyze(request: Request):
+    body = await request.json()
+    key = str((body or {}).get("key") or "")
+    if not os.path.isfile(_upath(key)):
+        raise HTTPException(404, "not uploaded")
+    jid = uuid.uuid4().hex[:12]
+    JOBS[jid] = {"id": jid, "kind": "analyze", "key": key, "name": "analyze", "status": "queued",
+                 "progress": 0, "message": "대기 중", "log": [], "createdAt": time.time()}
+    Q.put(jid)
+    return {"ok": True, "id": jid, "position": Q.qsize()}
+
+
+@app.get("/voice/{key}")
+def voice(key: str, s: float = 0.0, e: float = 0.0):
+    _upath(key)
+    p = os.path.join(TAKES_DIR, key + ".wav")
+    if not os.path.isfile(p):
+        raise HTTPException(404, "not analyzed")
+    buf = io.BytesIO()
+    with wave.open(p, "rb") as src, wave.open(buf, "wb") as dst:
+        n = src.getnframes()
+        a = max(0, min(n, int(s * 16000)))
+        b = max(a, min(n, int(e * 16000), a + 60 * 16000))
+        src.setpos(a)
+        dst.setnchannels(1)
+        dst.setsampwidth(2)
+        dst.setframerate(16000)
+        dst.writeframes(src.readframes(b - a))
+    return Response(buf.getvalue(), media_type="audio/wav")
+
+
 def _job(jid):
     job = JOBS.get(jid)
     if not job:
@@ -228,6 +308,7 @@ def job_status(jid: str):
         "ok": True, "id": jid, "status": j["status"], "progress": j["progress"], "message": j["message"],
         "result": j.get("result"), "outputPath": j.get("outputPath"), "error": j.get("error"),
         "subLines": j.get("subLines"), "seconds": round(took, 1), "log": j["log"][-6:],
+        "takes": j.get("takes"),
     }
 
 

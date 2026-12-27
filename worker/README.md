@@ -15,6 +15,17 @@
 
 검은 창을 닫으면 워커가 꺼집니다. 웹의 기존 "쇼츠 MP4 생성"(브라우저 렌더)은 워커가 꺼져 있어도 그대로 동작합니다.
 
+## 잘 나온 대사만 고르기
+
+같은 대사를 여러 번 찍은 원본에서 쓸 대사만 골라 이어 붙입니다. AI 요금 없이 이 PC에서 처리합니다.
+
+1. 영상을 올리고 **대사 목록 만들기**를 누릅니다. (3분 영상에 약 1분 40초. 같은 영상은 다음부터 바로 나옵니다)
+2. 같은 대사는 한 묶음으로 나오고, 끝까지 매끄럽게 말한 테이크에 체크돼 있습니다.
+   "잠시만 다시" 같은 촬영 중 대화나 멀리서 작게 들리는 말은 빠져 있습니다.
+3. 시간을 눌러 들어 보고 체크를 바꾼 뒤 **고른 대사 N개로 영상 만들기**를 누릅니다.
+
+고르는 규칙은 `takes.py`에 있습니다. 대사는 찍은 순서대로 이어지며, 영상 한 개씩 처리합니다.
+
 ## 하는 일
 
 | 단계 | 내용 |
@@ -56,4 +67,4 @@
 
 ## API (개발용)
 
-`GET /health` · `HEAD|PUT /upload/{key}` · `POST /jobs` · `GET /jobs/{id}` · `POST /jobs/{id}/cancel` · `GET /jobs/{id}/result` · `GET /frame/{key}?t=초`
+`GET /health` · `HEAD|PUT /upload/{key}` · `POST /jobs` · `GET /jobs/{id}` · `POST /jobs/{id}/cancel` · `GET /jobs/{id}/result` · `GET /frame/{key}?t=초` · `POST /analyze` · `GET /voice/{key}?s=초&e=초`
