@@ -18,6 +18,8 @@
   function lib() { return mbP || (mbP = import(MB_URL).catch(function (e) { mbP = null; throw new Error('영상 처리 부품을 내려받지 못했습니다. 인터넷 연결을 확인해 주세요.'); })); }
   function clamp(v, a, b) { return Math.min(Math.max(v, a), b); }
   function sleep(ms) { return new Promise(function (r) { root.setTimeout(r, ms); }); }
+  /* 화면에 숨 돌릴 틈을 준다. setTimeout 은 다른 탭을 보면 1초씩 늦어져서 쓰지 않는다. */
+  function breathe() { return new Promise(function (r) { var c = new MessageChannel(); c.port1.onmessage = function () { c.port1.close(); r(); }; c.port2.postMessage(0); }); }
   function canvas(w, h) { var c = doc.createElement('canvas'); c.width = w; c.height = h; return c; }
 
   /* ================= 얼굴 찾기 → 컷마다 초점 ================= */
@@ -299,6 +301,7 @@
     if (cur.length) out.push(cur);
     return out;
   }
+  async function quota() { try { var q = await root.SD_API.fetchJson(api() + '?action=sttquota&cid=' + encodeURIComponent(cid()), { timeout: 15000 }); return q && q.ok && q.enabled !== false ? q.left : null; } catch (e) { return null; } }
   async function transcribe(a, on) {
     var base = api(); if (!base) throw new Error('받아쓰기 서버가 연결되지 않았습니다.');
     var ps = packs(a), sents = [], left = null;
@@ -329,6 +332,17 @@
     return sents;
   }
 
+  /* 서버가 준 낱말에는 문장 구분이 없다 → '~요, ~죠, ~니다' 뒤에서 나눈다 */
+  function sentences(sents) {
+    var out = [];
+    sents.forEach(function (s) {
+      var cur = [];
+      s.words.forEach(function (w) { cur.push(w); if (cur.length > 1 && /(요|죠|니다|까)[.?!,]*$/.test(w.w) && !/(중요|필요|주요|니까)[.!,]*$/.test(w.w)) { out.push({ words: cur }); cur = []; } });
+      if (cur.length) out.push({ words: cur });
+    });
+    return out;
+  }
+
   var browser = {
     name: 'browser',
     supported: function () { return !!(root.VideoDecoder && root.VideoEncoder && root.OfflineAudioContext); },
@@ -349,7 +363,7 @@
       try { sents = JSON.parse(root.sessionStorage.getItem(key)); } catch (e) {}
       if (!sents) { sents = await transcribe(a, function (r, n) { on(32 + 60 * r, '받아쓰는 중…' + (n > 1 ? ' (' + (Math.round(r * n) + 1) + '/' + n + ')' : '')); }); try { root.sessionStorage.setItem(key, JSON.stringify(sents)); } catch (e) {} }
       on(96, '대사 고르는 중…');
-      return B.analyze(a, sents);
+      return B.analyze(a, sentences(sents));
     },
     frame: async function (x, t, w) {
       var mb = await lib(), o = await media(x), k = 'f' + w;
@@ -380,6 +394,7 @@
       for (var cd of ['avc', 'hevc', 'vp9']) if (await mb.canEncodeVideo(cd, { width: W, height: H, bitrate: br, frameRate: fps })) { vc = cd; break; }
       if (!vc) throw new Error('이 브라우저는 영상 저장을 지원하지 않습니다. 크롬이나 엣지 최신 버전에서 열어 주세요.');
       var ac = (await mb.canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000, bitrate: 192000 })) ? 'aac' : 'opus';
+      if (ac === 'opus' && !(await mb.canEncodeAudio('opus', { numberOfChannels: 2, sampleRate: 48000, bitrate: 192000 }))) throw new Error('이 브라우저는 소리 저장을 지원하지 않습니다. 컴퓨터의 크롬이나 엣지에서 열어 주세요.');
       var out = new mb.Output({ format: new mb.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new mb.BufferTarget() });
       var vs = new mb.CanvasSource(cv, { codec: vc, bitrate: br, keyFrameInterval: 2 }), as = new mb.AudioBufferSource({ codec: ac, bitrate: 192000 });
       out.addVideoTrack(vs, { frameRate: fps }); out.addAudioTrack(as);
@@ -417,7 +432,7 @@
             if (layer && sh.at + k < sh.end) drawCap(g, layer, sh, k, fps);
             if (spec.title) g.drawImage(spec.title, 0, 0);
             await vs.add(fr / fps, 1 / fps); fr++; k++;
-            if (performance.now() - tick > 250) { tick = performance.now(); on(6 + 90 * fr / (T + en), '영상 만드는 중… ' + Math.round(100 * fr / (T + en)) + '%'); await sleep(0); }
+            if (performance.now() - tick > 250) { tick = performance.now(); on(6 + 90 * fr / (T + en), '영상 만드는 중… ' + Math.round(100 * fr / (T + en)) + '%'); await breathe(); }
           }
           while (fr < sh.at + sh.n) { await vs.add(fr / fps, 1 / fps); fr++; }
         }
@@ -484,5 +499,5 @@
     }
   };
 
-  root.SD_ENGINE = { browser: browser, worker: worker, aim: aim, faces: faces, plan: plan, win: win, lufs: lufs, gradeOf: gradeOf, packs: packs, ZOOM: ZOOM, capY: capY };
+  root.SD_ENGINE = { browser: browser, worker: worker, quota: quota, aim: aim, faces: faces, plan: plan, win: win, lufs: lufs, gradeOf: gradeOf, packs: packs, ZOOM: ZOOM, capY: capY };
 })(window);

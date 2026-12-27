@@ -31,6 +31,7 @@ def style_of(text):
 
 def make_cues(words, max_chars=14):
     """단어 [(s, e, 글자)] → 읽기 쉬운 짧은 자막. 길이가 고르면서 쉬는 곳·말끝에서 끊기는 조합을 고른다."""
+    words = [w for w in words if not re.search(r"^(음+|으음|어+|엄)[.,…~]*$", w[2])] or words      # '음', '어' 는 자막에서 뺀다
     n = len(words)
     best = [(0.0, 0)] + [(1e9, 0)] * n
     for j in range(1, n + 1):

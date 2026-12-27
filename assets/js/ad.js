@@ -46,6 +46,7 @@
   function loop() {
     root.clearTimeout(st.timer);
     var vis = !doc.hidden && $('viewAd').offsetParent !== null;
+    if (vis && st.left === undefined) { st.left = null; EN.quota().then(function (n) { st.left = n; paintEngine(); }); }
     (vis ? ping() : Promise.resolve()).then(function () { st.timer = root.setTimeout(loop, st.ready ? 15000 : 6000); });
   }
   function paintEngine() {
@@ -54,7 +55,7 @@
     $('adConn').className = 'ad-conn ' + (ok ? 'on' : 'off');
     $('adConnText').textContent = w
       ? (st.ready ? 'PC 워커 연결됨. 4K 카메라 원본과 긴 영상도 됩니다.' : st.old ? 'PC 워커가 옛 버전입니다. 워커 창을 닫고 start.bat 을 다시 켜 주세요.' : 'PC 워커가 꺼져 있습니다. worker 폴더의 start.bat 을 켜 주세요.')
-      : (ok ? '설치 없이 이 브라우저에서 만듭니다. 영상은 올라가지 않고, 말소리만 글자로 바꾸려고 서버에 보냅니다.' : '이 브라우저에서는 만들 수 없습니다. 크롬이나 엣지 최신 버전에서 열어 주세요.');
+      : (ok ? '설치 없이 이 브라우저에서 만듭니다. 영상은 올라가지 않고, 말소리만 글자로 바꾸려고 서버에 보냅니다.' + (st.left != null ? ' 오늘 무료 받아쓰기 ' + st.left + '번 남음 (1분 30초에 1번).' : '') : '이 브라우저에서는 만들 수 없습니다. 크롬이나 엣지 최신 버전에서 열어 주세요.');
     st.ok = ok; 
     paintBtns();
   }
@@ -110,7 +111,7 @@
   function begin(kind) { st.busy = kind; st.stop = false; stopVoice(); say('adErr', ''); say('adErr2', ''); paintFiles(); paintEngine(); }
   function finish(e, where) {
     if (e) { if (root.console) console.warn('[ad]', e); say(where || 'adErr', errText(e), !/취소했습니다/.test(e.message)); }
-    st.busy = ''; $('adProg').classList.add('hidden'); st.files.forEach(function (x) { if (x.state === 'run') x.state = e ? 'err' : 'ok'; }); paintFiles(); paintEngine(); paintLines();
+    st.busy = ''; st.left = undefined; loop(); $('adProg').classList.add('hidden'); st.files.forEach(function (x) { if (x.state === 'run') x.state = e ? 'err' : 'ok'; }); paintFiles(); paintEngine(); paintLines();
   }
 
   async function analyzeAll() {
@@ -151,7 +152,7 @@
     var good = st.pool.filter(function (l) { return l.pick; });
     if (st.mode === 'shorts') {
       st.projs = B.pickShorts(good, 3, { ideal: st.len.shorts, min: st.len.shorts * 0.55, max: Math.min(59, st.len.shorts * 1.45) }).map(function (s, i) {
-        var ls = s.lines.map(copy); return { name: (B.titles(ls, 1)[0] || nm + ' ' + (i + 1)).replace(/\n/g, ' '), title: '', lines: ls };
+        var ls = s.lines.map(copy); return { name: (B.titles(ls, 1)[0] || B.titles(ls, 1, true)[0] || nm + ' ' + (i + 1)).replace(/\n/g, ' '), title: '', lines: ls };
       });
       if (!st.projs.length) throw new Error('숏폼으로 나눌 만큼 이어지는 말이 없습니다. 말이 더 있는 영상을 넣어 주세요.');
       if (st.projs.length < 3) say('adErr', '말이 짧아서 ' + st.projs.length + '개만 나왔습니다.');
@@ -223,6 +224,9 @@
   function paintOuts() {
     var box = $('adOuts'), done = st.projs.filter(function (p) { return p.out; }); box.textContent = ''; box.classList.toggle('hidden', !done.length); if (!done.length) return;
     box.appendChild(mk('h2', '', done.length > 1 ? '숏폼 ' + done.length + '개가 나왔습니다' : '영상이 완성됐습니다'));
+    if (done.length > 1) box.appendChild(btn('btn btn-primary ad-saveall', done.length + '개 모두 저장하기', async function () {
+      for (var i = 0; i < done.length; i++) { var a = mk('a'); a.href = done[i].out.down; a.download = (i + 1) + '_' + done[i].out.file; doc.body.appendChild(a); a.click(); a.remove(); await new Promise(function (r) { root.setTimeout(r, 900); }); }
+    }));
     var row = mk('div', 'ad-outrow' + (st.projs.length > 1 ? ' many' : '')); box.appendChild(row);
     st.projs.forEach(function (p, i) {
       if (!p.out) return;

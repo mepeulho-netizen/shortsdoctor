@@ -36,6 +36,8 @@
   /* 단어 [[s,e,글자]] → 읽기 쉬운 짧은 자막 (worker/admode.py make_cues 와 같은 계산 + 이음말 앞에서 끊기) */
   function makeCues(words, max) {
     max = max || 14;
+    var said = words.filter(function (w) { return !/^(음+|으음|어+|엄)[.,…~]*$/.test(w[2]); });      // '음', '어' 는 자막에서 뺀다
+    if (said.length) words = said;
     var n = words.length, best = [[0, 0]], i, j;
     for (j = 1; j <= n; j++) {
       best[j] = [1e9, 0];
@@ -127,7 +129,7 @@
   }
 
   /* ---------------- 쓸 대사 고르기 (takes.py analyze 이식) ---------------- */
-  var TALK = /잠시만|잠깐만요|다시\s*(갈게|할게|가겠|하겠|한\s*번\s*갈|찍)|죄송(해요|합니다)|편집\s*(해|부탁)|(한\s*)?번만\s*(더\s*)?(가져|갈게|할게|해\s*볼)|가져오겠|담아\s*주시|(쉬고|하고)\s*(가시|살짝)|대본|원장님|보여\s*줘야|뿌려야겠|해야겠|그것도\s*한\s*번|터는\s*시간|컷\s*(할게|하겠)|(바람|조명|카메라|마이크|화면|소리|각도|초점)\s*(은|는|이|가)?\s*괜찮|(라고|이라고)\s*하면\s*안/;
+  var TALK = /잠시만|잠깐만요|다시\s*(갈게|할게|가겠|하겠|한\s*번\s*갈|찍)|죄송(해요|합니다)|편집\s*(해|부탁)|(한\s*)?번만\s*(더\s*)?(가져|갈게|할게|해\s*볼)|가져오겠|담아\s*주시|(쉬고|하고)\s*(가시|살짝)|대본|이거\s*바로\s*가|바로\s*가도|이대로\s*가도|(가도|해도|써도)\s*될\s*(것|거)\s*같|부탁(해서|해요|드려)|방금\s*(거|꺼|그거)|다시\s*해\s*(볼|보)|원장님|보여\s*줘야|뿌려야겠|해야겠|그것도\s*한\s*번|터는\s*시간|컷\s*(할게|하겠)|(바람|조명|카메라|마이크|화면|소리|각도|초점)\s*(은|는|이|가)?\s*괜찮|(라고|이라고)\s*하면\s*안/;
   var DANG = { '이': 1, '그': 1, '이렇게': 1, '그리고': 1, '근데': 1, '만약에': 1, '그럼': 1, '그러면': 1, '그래서': 1 };
   var NATURAL = /(요|죠|다|까|네|고|서|면|면은|데|도|지만|며|면서|자|야|돼|게|에|가|나|은|는|로)$/;
 
@@ -226,6 +228,8 @@
   var HOOK = /왜|어떻게|방법|비결|이유|진짜|사실|절대|아직도|혹시|여러분|분들|하지\s*마|모르|아세요|아시나요|하시나요|있으신가요|있잖아요|쓰시잖아요|주목|꼭|제일|가장|첫\s*번째|\?/;
   var CTA = /구매|링크|댓글|팔로우|구독|좋아요\s*눌|프로필|문의|신청|할인|주문|만나\s*보/;
   function text(l) { return l.text || (l.cues || []).map(function (c) { return c.t; }).join(' '); }
+  /* 말하다 고쳐 말한 줄: '빗질을 좀 해주면은 아 빗질을 좀 …' */
+  function redo(t) { var m = /\s(아|어|아니|아니다)\s+([가-힣]{2,})/.exec(t); return !!m && t.slice(0, m.index).indexOf(m[2]) >= 0; }
   function value(l) {
     var t = text(l), v = 1.2 * Math.min(l.dur, 6);
     (l.cues || []).forEach(function (c) { if (c.st !== 'w') v += 1.6; });
@@ -233,6 +237,7 @@
     if (CTA.test(t)) v += 2;
     if (norm(t).length / Math.max(0.6, l.dur) < 3) v -= 2;          // 말이 듬성듬성한 줄
     if (!/(요|죠|다|까|고|서|면|면은|데|도)$/.test(norm(t))) v -= 1.5;     // 말하다 만 줄
+    if (redo(t)) v -= 3;
     return v;
   }
   function opener(l) {
@@ -241,13 +246,15 @@
     if (NUM.test(t)) v += 2;
     if ((l.cues || []).some(function (c) { return c.st === 'r'; })) v += 2.5;
     if (LINK.test(t)) v -= 6;
+    if (redo(t)) v -= 4;
     if (l.dur > 7) v -= 1.5;
     return v;
   }
   function closer(l) {
     var t = norm(text(l)), v = /(요|죠|다|까|네)$/.test(t) ? 3 : -5;
     if (CTA.test(text(l))) v += 3;
-    if ((l.cues || []).slice(-1).some(function (c) { return c.st === 'y'; })) v += 1.5;
+    if ((l.cues || []).slice(-1).some(function (c) { return /y/i.test(c.st); })) v += 1.5;
+    if ((l.cues || []).slice(-1).some(function (c) { return /r/i.test(c.st); })) v -= 3;      // 불편한 말로 끝나면 답이 없는 영상처럼 보인다
     return v;
   }
 
@@ -340,7 +347,7 @@
   }
 
   /* 제목 후보: 실제로 한 말에서만 뽑는다(지어내지 않는다) */
-  function titles(lines, n) {
+  function titles(lines, n, loose) {
     var c = [];
     lines.forEach(function (l, li) {
       var cs = l.cues || [];
@@ -358,7 +365,7 @@
     });
     c.sort(function (a, b) { return b.s - a.s; });
     var out = [];
-    c.forEach(function (x) { if (out.length < (n || 3) && x.s > 1 && !out.some(function (y) { return covered(norm(x.t), norm(y)) > 0.4 || covered(norm(y), norm(x.t)) > 0.4; })) out.push(x.t); });
+    c.forEach(function (x) { if (out.length < (n || 3) && (loose || x.s > 1) && !out.some(function (y) { return covered(norm(x.t), norm(y)) > 0.4 || covered(norm(y), norm(x.t)) > 0.4; })) out.push(x.t); });
     return out;
   }
 

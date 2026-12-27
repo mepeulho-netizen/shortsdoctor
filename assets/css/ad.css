@@ -106,6 +106,7 @@
 .ad-prog .ad-x { background: transparent; border-color: rgba(255, 255, 255, .35); color: #fff; }
 .ad-outs { margin-top: 16px; padding: 26px; border-radius: var(--radius); background: var(--navy); color: #C9D4E2; scroll-margin-top: 140px; }
 .ad-outs h2 { color: #fff; font-size: 24px; }
+.ad-saveall { margin-top: 14px; }
 .ad-outrow { margin-top: 18px; }
 .ad-outrow.many { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 .ad-out { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 26px; align-items: center; }
