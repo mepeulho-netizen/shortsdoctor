@@ -173,6 +173,8 @@
     begin('go'); clearOuts(); $('adStudio').classList.add('hidden'); prog(1, '시작하는 중…');
     try {
       await analyzeAll(); build(); halt();
+      var cut = st.files.filter(function (x) { return x.by === 'browser' && x.upto; })[0];
+      if (cut) say('adErr', '오늘 남은 무료 받아쓰기로는 앞부분 ' + Math.floor(cut.upto / 60) + '분 ' + Math.round(cut.upto % 60) + '초까지만 쓸 수 있어서, 그 안에서 만들었습니다. 전체를 쓰려면 "PC 워커" 방식을 골라 주세요.');
       var u = $('adTitle0').value.trim(); if (u && st.mode !== 'shorts' && !st.projs[0].title) st.projs[0].title = u;
       st.files.forEach(function (x) { x.look = !!st.look; });
       if (!st.flat) await EN.aim([].concat.apply([], st.projs.map(function (p) { return p.lines; })), eng(), function (r) { prog(52 + 13 * r, '얼굴을 찾아 화면을 맞추는 중…'); }, function () { return st.stop; });

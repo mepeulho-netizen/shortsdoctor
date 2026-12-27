@@ -312,14 +312,19 @@
     return out;
   }
   async function quota() { try { var q = await root.SD_API.fetchJson(api() + '?action=sttquota&cid=' + encodeURIComponent(cid()), { timeout: 15000 }); return q && q.ok && q.enabled !== false ? q.left : null; } catch (e) { return null; } }
-  async function transcribe(a, on) {
+  /* → { sents, upto } : upto 는 횟수가 모자라 앞부분만 썼을 때 그 끝(초), 다 썼으면 0
+     묶음마다 결과를 남겨 두어, 중간에 끊겨도 이미 쓴 횟수를 버리지 않는다 */
+  async function transcribe(a, on, key) {
     var base = api(); if (!base) throw new Error('받아쓰기 서버가 연결되지 않았습니다.');
-    var ps = packs(a), sents = [], left = null;
-    if (!ps.length) return [];
+    var ps = packs(a), sents = [], left = null, done = 0, keep = null, pk = 'sd_tp_' + key;
+    if (!ps.length) return { sents: [], upto: 0 };
+    try { keep = JSON.parse(root.sessionStorage.getItem(pk)); } catch (e) {}
+    if (keep && keep.n === ps.length && keep.done <= ps.length) { sents = keep.sents; done = keep.done; }
     try { var q = await root.SD_API.fetchJson(base + '?action=sttquota&cid=' + encodeURIComponent(cid()), { timeout: 15000 }); if (q && q.ok) { if (q.enabled === false) throw new Error('OFF'); left = q.left; } } catch (e) { if (e.message === 'OFF') throw new Error('받아쓰기 서버가 아직 준비 중입니다.'); }
-    if (left !== null && left < ps.length) throw new Error('이 영상은 무료 받아쓰기 ' + ps.length + '번이 필요한데 오늘 ' + left + '번 남았습니다. 더 짧은 영상을 넣거나, 횟수 제한이 없는 "PC 워커" 방식을 써 주세요.');
-    for (var i = 0; i < ps.length; i++) {
-      halt(); on(i / ps.length, ps.length);
+    var last = left === null ? ps.length : Math.min(ps.length, done + left);
+    if (!last) throw new Error('이 영상은 무료 받아쓰기 ' + ps.length + '번이 필요한데 오늘 ' + left + '번 남았습니다. 더 짧은 영상을 넣거나, 횟수 제한이 없는 "PC 워커" 방식을 써 주세요.');
+    for (var i = done; i < last; i++) {
+      halt(); on(i / last, last);
       var n = ps[i].reduce(function (s, p) { return s + Math.round((p[1] - p[0]) * 16000) + 1600; }, 0), buf = new Float32Array(n), o = 0, map = [];
       ps[i].forEach(function (p) { var s = a.subarray(Math.round(p[0] * 16000), Math.round(p[1] * 16000)); buf.set(s.subarray(0, n - o), o); map.push([o / 16000, p[0], s.length / 16000]); o += s.length + 1600; });
       var body = JSON.stringify({ type: 'transcribe', cid: cid(), sec: Math.round(n / 160) / 100, mime: 'audio/wav', audio: b64(wav(buf)) }), r = null;
@@ -338,8 +343,10 @@
         if (cur !== k) { sents.push({ words: [] }); cur = k; }
         sents[sents.length - 1].words.push(word);
       });
+      try { root.sessionStorage.setItem(pk, JSON.stringify({ n: ps.length, done: i + 1, sents: sents })); } catch (e) {}
     }
-    return sents;
+    var tail = ps[last - 1];
+    return { sents: sents, upto: last < ps.length ? tail[tail.length - 1][1] : 0 };
   }
 
   /* 서버가 준 낱말에는 문장 구분이 없다 → '~요, ~죠, ~니다' 뒤에서 나눈다 */
@@ -371,7 +378,8 @@
       var pk = 0; for (var i = 0; i < a.length; i += 7) pk = Math.max(pk, Math.abs(a[i])); if (pk < 0.004) return [];
       var key = 'sd_tr_' + x.key, sents = null;
       try { sents = JSON.parse(root.sessionStorage.getItem(key)); } catch (e) {}
-      if (!sents) { sents = await transcribe(a, function (r, n) { on(32 + 60 * r, '받아쓰는 중…' + (n > 1 ? ' (' + (Math.round(r * n) + 1) + '/' + n + ')' : '')); }); try { root.sessionStorage.setItem(key, JSON.stringify(sents)); } catch (e) {} }
+      x.upto = 0;
+      if (!sents) { var tr = await transcribe(a, function (r, n) { on(32 + 60 * r, '받아쓰는 중…' + (n > 1 ? ' (' + (Math.round(r * n) + 1) + '/' + n + ')' : '')); }, x.key); sents = tr.sents; x.upto = tr.upto; if (!tr.upto) try { root.sessionStorage.removeItem('sd_tp_' + x.key); root.sessionStorage.setItem(key, JSON.stringify(sents)); } catch (e) {} }
       on(96, '대사 고르는 중…');
       return B.analyze(a, sentences(sents));
     },
