@@ -13,7 +13,7 @@ API
   GET  /jobs/{id}/result       완성 MP4 (?download=1 이면 저장 대화상자)
   POST /analyze                대사 고르기: {key} → 작업 등록 (끝나면 /jobs/{id} 의 takes 에 대사 목록)
   GET  /voice/{key}?s=초&e=초  대사 한 줄 미리 듣기 (분석한 원본만)
-  GET  /frame/{key}?t=초       원본의 한 장면 JPEG (브라우저가 재생 못 하는 카메라 원본 미리보기용)
+  GET  /frame/{key}?t=초&look=1 원본의 한 장면 JPEG (브라우저가 재생 못 하는 카메라 원본 미리보기용)
 """
 import io
 import json
@@ -37,12 +37,13 @@ from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse, Response  # noqa: E402
 
+import admode  # noqa: E402
 import ffutil  # noqa: E402
 import render  # noqa: E402
 import subtitles  # noqa: E402
 import takes  # noqa: E402
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 
 def load_config():
@@ -105,7 +106,8 @@ def _worker_loop():
                 if job["status"] != "cancelled":
                     job["status"], job["progress"], job["message"] = "done", 100, "완료"
                 continue
-            out = render.run_job(job, CFG, ROOT, UPLOADS, set_progress, log,
+            run = admode.run_job if job["spec"].get("kind") == "ad" else render.run_job
+            out = run(job, CFG, ROOT, UPLOADS, set_progress, log,
                                  lambda: job["status"] == "cancelled")
             # 완성본은 output/ 에도 사람이 알아볼 이름으로 남긴다
             nice = "%s_%s.mp4" % (time.strftime("%Y%m%d_%H%M%S"), re.sub(r"[^\w가-힣-]+", "_", job.get("name") or "shorts")[:40])
@@ -333,16 +335,20 @@ def job_result(jid: str, download: int = 0):
 
 
 @app.get("/frame/{key}")
-def frame(key: str, t: float = 0.0, w: int = 540):
+def frame(key: str, t: float = 0.0, w: int = 540, look: int = 0):
     """브라우저가 재생 못 하는 원본(HEVC 10bit 등)의 한 장면 미리보기."""
     p = _upath(key)
     if not os.path.isfile(p):
         raise HTTPException(404, "not uploaded")
     ff = ffutil.find_tool("ffmpeg", CFG.get("ffmpeg"))
     w = max(160, min(1080, int(w)))
+    vf = "scale=%d:-2" % w
+    if look:   # 광고 색감 미리보기
+        full = admode.probe_fps(ffutil.find_tool("ffprobe", CFG.get("ffprobe")), p)[1]
+        vf += "," + admode.lut_filter(ROOT, full) + ",scale=out_range=full:out_color_matrix=bt601,format=yuvj420p"
     out = subprocess.run(
         [ff, "-hide_banner", "-loglevel", "error", "-ss", "%.3f" % max(0.0, t), "-i", p, "-frames:v", "1",
-         "-vf", "scale=%d:-2" % w, "-q:v", "4", "-f", "image2", "-c:v", "mjpeg", "pipe:1"],
+         "-vf", vf, "-q:v", "4", "-f", "image2", "-c:v", "mjpeg", "pipe:1"],
         capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if out.returncode != 0 or not out.stdout:
         raise HTTPException(500, "frame failed")

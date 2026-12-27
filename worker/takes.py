@@ -10,6 +10,8 @@ from difflib import SequenceMatcher
 
 import numpy as np
 
+import admode
+
 SR = 16000
 HOP = 320  # 20ms
 
@@ -196,5 +198,6 @@ def analyze(audio, sents, window=150.0):
         parts.append([round(t, 3), round(b, 3)])
         out.append({"id": x["id"], "s": round(a, 3), "e": round(b, 3), "text": x["text"], "parts": parts,
                     "dur": round(sum(q - p for p, q in parts), 2),
+                    "cues": admode.make_cues([(round(w["s"], 3), round(w["e"], 3), w["w"].strip()) for w in x["ws"]]),
                     "pick": x["pick"], "kind": x["kind"], "same": x["same"], "reason": x["reason"]})
     return out

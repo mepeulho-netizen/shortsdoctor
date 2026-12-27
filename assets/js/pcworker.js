@@ -379,7 +379,8 @@
     ping: ping,
     onFile: function () { clearTakes(); syncBtn(); var r = $('edPcwResult'); if (r) r.classList.remove('on'); },
     state: st,
-    _fileKey: fileKey
+    _fileKey: fileKey,
+    api: api, upload: uploadIfNeeded, base: BASE
   };
 
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', init);

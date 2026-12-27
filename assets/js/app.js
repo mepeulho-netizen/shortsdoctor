@@ -33,14 +33,14 @@
   function el(id) { return doc.getElementById(id); }
   function show(view) {
     state.view = view;
-    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut', 'viewEdit', 'viewSeed'].forEach(function (v) {
+    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut', 'viewEdit', 'viewAd', 'viewSeed'].forEach(function (v) {
       var node = el(v);
       if (node) node.classList.toggle('hidden', v !== ('view' + view.charAt(0).toUpperCase() + view.slice(1)));
     });
     if (view !== 'result') root.scrollTo({ top: 0, behavior: 'smooth' });
   }
   function showId(viewId) {
-    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut', 'viewEdit', 'viewSeed'].forEach(function (v) {
+    ['viewHome', 'viewLoading', 'viewError', 'viewResult', 'viewAdmin', 'viewSearch', 'viewCut', 'viewEdit', 'viewAd', 'viewSeed'].forEach(function (v) {
       var node = el(v);
       if (node) node.classList.toggle('hidden', v !== viewId);
     });
@@ -513,6 +513,9 @@
     } else if (tab === 'edit') {
       showId('viewEdit');
       if (root.SD_EDITOR) root.SD_EDITOR.onShow();
+    } else if (tab === 'ad') {
+      showId('viewAd');
+      if (root.SD_AD) root.SD_AD.onShow();
     } else if (tab === 'seed') {
       showId('viewSeed');
       if (root.SD_SEED) { root.SD_SEED.bind(); root.SD_SEED.render(); }
@@ -1170,6 +1173,11 @@
     }
     if (tab === 'edit') {
       setTab('edit');
+      state.focusRx = false;
+      return;
+    }
+    if (tab === 'ad') {
+      setTab('ad');
       state.focusRx = false;
       return;
     }
