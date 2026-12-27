@@ -141,3 +141,4 @@
   .ad-cue { margin-left: 0; }
   .ad-x, .ad-play, .ad-mv { min-height: 42px; min-width: 42px; }
 }
+.ad-capnote { margin: 10px 0 0; font-size: 13px; line-height: 1.55; color: #64748b; }

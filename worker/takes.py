@@ -19,7 +19,7 @@ HOP = 320  # 20ms
 TALK = re.compile(
     r"잠시만|잠깐만요|다시\s*(갈게|할게|가겠|하겠|한\s*번\s*갈|찍)|죄송(해요|합니다)|편집\s*(해|부탁)|"
     r"(한\s*)?번만\s*(더\s*)?(가져|갈게|할게|해\s*볼)|가져오겠|담아\s*주시|(쉬고|하고)\s*(가시|살짝)|"
-    r"대본|이거\s*바로\s*가|바로\s*가도|이대로\s*가도|(가도|해도|써도)\s*될\s*(것|거)\s*같|부탁(해서|해요|드려)|방금\s*(거|꺼|그거)|다시\s*해\s*(볼|보)|원장님|보여\s*줘야|뿌려야겠|해야겠|그것도\s*한\s*번|터는\s*시간|컷\s*(할게|하겠)|(바람|조명|카메라|마이크|화면|소리|각도|초점)\s*(은|는|이|가)?\s*괜찮|(라고|이라고)\s*하면\s*안")
+    r"대본|이거\s*바로\s*가|바로\s*가도|이대로\s*가도|(가도|봐도|해도|써도)\s*될\s*(것|거)\s*같은데|부탁(해서|해요|드려)|방금\s*(거|꺼|그거)|다시\s*해\s*(볼|보)|원장님|보여\s*줘야|뿌려야겠|해야겠|그것도\s*한\s*번|터는\s*시간|컷\s*(할게|하겠)|(바람|조명|카메라|마이크|화면|소리|각도|초점)\s*(은|는|이|가)?\s*괜찮|(라고|이라고)\s*하면\s*안")
 
 
 def norm(t):
@@ -118,12 +118,29 @@ def cut_off(ws, others):
     return any(len(norm(w["w"])) > len(last) and norm(w["w"]).startswith(last) for o in others for w in o)
 
 
+def after_fix(ws):
+    """처음부터 고쳐 말한 줄: '빗질을 좀 해주면은 아 빗질을 좀 여러 번 …' → 고친 뒤부터 쓴다."""
+    t, start = [norm(w["w"]) for w in ws], 0
+    for i, x in enumerate(t):
+        if i > 1 and x in ("아", "어", "아니", "아니다") and len(t[0]) >= 2 and len(t) - i - 1 >= 3 and t[i + 1] == t[0]:
+            start = i + 1
+    return ws[start:]
+
+
+def restart(x, y):
+    """말하다 만 줄: '그리고 이거는 손에' → 곧 '그리고 이건 손에 묻지가 않아서 …' 로 다시 말한다."""
+    return (len(x["ws"]) >= 2 and len(x["n"]) < 14 and not re.search(r"(요|죠|다|까|네)$", x["n"])
+            and y["s"] > x["s"] and y["s"] - x["e"] < 25 and len(y["n"]) >= len(x["n"]) + 5 and len(y["ws"]) >= len(x["ws"])
+            and all(norm(a["w"])[:1] == norm(b["w"])[:1] for a, b in zip(x["ws"], y["ws"])))
+
+
 def analyze(audio, sents, window=150.0):
     """→ [{id, s, e, text, parts, pick, kind, same, reason}] (시간 순)."""
     db = frame_db(audio)
     sil, _ = silences(db)
     items = []
     for ws in split_phrases(fix_words(sents, sil)):
+        ws = after_fix(ws)
         while len(ws) > 3 and norm(ws[-1]["w"]) in DANGLING:
             ws = ws[:-1]
         s, e = ws[0]["s"], ws[-1]["e"]
@@ -154,6 +171,19 @@ def analyze(audio, sents, window=150.0):
             if not NATURAL.search(x["n"]):
                 x["score"] -= 8
             pool.append(x)
+    keep, redone = [], []
+    for x in pool:
+        nx = items[x["id"] + 1] if x["id"] + 1 < len(items) else None
+        y = next((k for k in pool if restart(x, k)), None)
+        # 스태프와 나누는 말에 바로 붙은 짧은 말도 촬영 중 대화다
+        if nx and nx.get("kind") == "talk" and nx["s"] - x["e"] < 0.4 and x["e"] - x["s"] < 2.5:
+            x["kind"], x["reason"] = "talk", "촬영 중 대화"
+        elif y:
+            x["kind"], x["reason"] = "alt", "말하다 다시 한 테이크"
+            redone.append((x, y))
+        else:
+            keep.append(x)
+    pool = keep
     # 같은 말이면 나중에 찍은 쪽을 조금 더 믿는다(보통 마음에 들 때까지 다시 찍으므로)
     picked = []
     for x in sorted(pool, key=lambda k: -(k["score"] + 0.03 * k["s"])):
@@ -182,6 +212,9 @@ def analyze(audio, sents, window=150.0):
                     z["same"] = y["id"]
             x.update(pick=False, kind="alt", same=y["id"], reason=y["reason"])
             y.update(pick=True, kind="ok", same=None, reason="")
+
+    for x, y in redone:
+        x["same"] = y["id"] if y["pick"] else y["same"]
 
     out = []
     for i, x in enumerate(items):

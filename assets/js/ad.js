@@ -66,7 +66,7 @@
     st.mode = m;
     $('adMode').querySelectorAll('button').forEach(function (b) { var on = b.getAttribute('data-v') === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
     $('adStepT').textContent = COPY[m][0]; $('adStepD').textContent = COPY[m][1];
-    $('adEditBox').classList.toggle('hidden', m !== 'edit');
+    $('adEditBox').classList.toggle('hidden', m !== 'edit'); $('adCapNote').classList.toggle('hidden', m === 'edit');
     $('adLenBox').classList.toggle('hidden', !LENS[m]); $('adTitle0').parentNode.classList.toggle('hidden', m === 'shorts');
     var box = $('adLen'); box.textContent = '';
     (LENS[m] || []).forEach(function (v) {

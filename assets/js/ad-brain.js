@@ -129,7 +129,7 @@
   }
 
   /* ---------------- 쓸 대사 고르기 (takes.py analyze 이식) ---------------- */
-  var TALK = /잠시만|잠깐만요|다시\s*(갈게|할게|가겠|하겠|한\s*번\s*갈|찍)|죄송(해요|합니다)|편집\s*(해|부탁)|(한\s*)?번만\s*(더\s*)?(가져|갈게|할게|해\s*볼)|가져오겠|담아\s*주시|(쉬고|하고)\s*(가시|살짝)|대본|이거\s*바로\s*가|바로\s*가도|이대로\s*가도|(가도|해도|써도)\s*될\s*(것|거)\s*같|부탁(해서|해요|드려)|방금\s*(거|꺼|그거)|다시\s*해\s*(볼|보)|원장님|보여\s*줘야|뿌려야겠|해야겠|그것도\s*한\s*번|터는\s*시간|컷\s*(할게|하겠)|(바람|조명|카메라|마이크|화면|소리|각도|초점)\s*(은|는|이|가)?\s*괜찮|(라고|이라고)\s*하면\s*안/;
+  var TALK = /잠시만|잠깐만요|다시\s*(갈게|할게|가겠|하겠|한\s*번\s*갈|찍)|죄송(해요|합니다)|편집\s*(해|부탁)|(한\s*)?번만\s*(더\s*)?(가져|갈게|할게|해\s*볼)|가져오겠|담아\s*주시|(쉬고|하고)\s*(가시|살짝)|대본|이거\s*바로\s*가|바로\s*가도|이대로\s*가도|(가도|봐도|해도|써도)\s*될\s*(것|거)\s*같은데|부탁(해서|해요|드려)|방금\s*(거|꺼|그거)|다시\s*해\s*(볼|보)|원장님|보여\s*줘야|뿌려야겠|해야겠|그것도\s*한\s*번|터는\s*시간|컷\s*(할게|하겠)|(바람|조명|카메라|마이크|화면|소리|각도|초점)\s*(은|는|이|가)?\s*괜찮|(라고|이라고)\s*하면\s*안/;
   var DANG = { '이': 1, '그': 1, '이렇게': 1, '그리고': 1, '근데': 1, '만약에': 1, '그럼': 1, '그러면': 1, '그래서': 1 };
   var NATURAL = /(요|죠|다|까|네|고|서|면|면은|데|도|지만|며|면서|자|야|돼|게|에|가|나|은|는|로)$/;
 
@@ -168,10 +168,23 @@
     return others.some(function (o) { return o.some(function (w) { var n = norm(w.w); return n.length > last.length && n.indexOf(last) === 0; }); });
   }
 
+  /* 처음부터 고쳐 말한 줄: '빗질을 좀 해주면은 아 빗질을 좀 여러 번 …' → 고친 뒤부터 쓴다 */
+  function afterFix(ws) {
+    var t = ws.map(function (w) { return norm(w.w); }), from = 0;
+    t.forEach(function (x, i) { if (i > 1 && /^(아|어|아니|아니다)$/.test(x) && t[0].length >= 2 && t[i + 1] === t[0] && t.length - i - 1 >= 3) from = i + 1; });
+    return ws.slice(from);
+  }
+  /* 말하다 만 줄: '그리고 이거는 손에' → 곧 '그리고 이건 손에 묻지가 않아서 …' 로 다시 말한다 */
+  function restart(x, y) {
+    return x.ws.length >= 2 && x.n.length < 14 && !/(요|죠|다|까|네)$/.test(x.n) && y.s > x.s && y.s - x.e < 25 && y.n.length >= x.n.length + 5 &&
+      x.ws.every(function (w, i) { return y.ws[i] && norm(w.w).charAt(0) === norm(y.ws[i].w).charAt(0); });
+  }
+
   function analyze(audio, sents, opt) {
     opt = opt || {};
     var WIN = 150, db = frameDb(audio), sil = silences(db), items = [];
     split(fixWords(sents, sil)).forEach(function (ws) {
+      ws = afterFix(ws);
       while (ws.length > 3 && DANG[norm(ws[ws.length - 1].w)]) ws = ws.slice(0, -1);
       var s = ws[0].s, e = ws[ws.length - 1].e, a = Math.floor(s * SR / HOP), seg = db.slice(a, Math.max(a + 1, Math.floor(e * SR / HOP)));
       items.push({ id: items.length, s: s, e: e, text: ws.map(function (w) { return w.w; }).join(' '), ws: ws, n: norm(ws.map(function (w) { return w.w; }).join('')), db: seg.length ? pct(seg, 80) : -60, same: null, pick: false, reason: '' });
@@ -190,6 +203,14 @@
         if (!NATURAL.test(x.n)) x.score -= 8;
         pool.push(x);
       }
+    });
+    var redone = [];
+    pool = pool.filter(function (x) {
+      var nx = items[x.id + 1], y = pool.filter(function (k) { return restart(x, k); })[0];
+      // 스태프와 나누는 말에 바로 붙은 짧은 말도 촬영 중 대화다
+      if (nx && nx.kind === 'talk' && nx.s - x.e < 0.4 && x.e - x.s < 2.5) { x.kind = 'talk'; x.reason = '촬영 중 대화'; return false; }
+      if (y) { x.kind = 'alt'; x.reason = '말하다 다시 한 테이크'; redone.push([x, y]); return false; }
+      return true;
     });
     var picked = [];
     pool.slice().sort(function (a, b) { return (b.score + 0.03 * b.s) - (a.score + 0.03 * a.s); }).forEach(function (x) {
@@ -213,6 +234,7 @@
         y.pick = true; y.kind = 'ok'; y.same = null; y.reason = '';
       }
     });
+    redone.forEach(function (r) { r[0].same = r[1].pick ? r[1].id : r[1].same; });
     return items.map(function (x, i) {
       var lo = i ? items[i - 1].e : 0, hi = i + 1 < items.length ? items[i + 1].s : audio.length / SR;
       var a = Math.max(x.s - 0.08, Math.min(x.s, lo + 0.01)), b = Math.min(x.e + 0.12, Math.max(x.e, hi - 0.01)), parts = [], t = a;
