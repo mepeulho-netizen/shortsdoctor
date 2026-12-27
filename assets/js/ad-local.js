@@ -165,6 +165,14 @@
     g.drawImage(layer, 540 - 540 * z, y - 150 * z, W * z, 300 * z);
   }
 
+  /* 작은 설명 글 [{t, x, y, c}] : 가운데 기준 0~1 자리 */
+  function drawTags(g, tags) {
+    (tags || []).forEach(function (q) {
+      if (!q.t) return; g.save(); if ('letterSpacing' in g) g.letterSpacing = '-1px'; g.font = "700 " + (q.z || 46) + "px Pretendard, 'Noto Sans KR', sans-serif"; var w = Math.min(1000, g.measureText(q.t).width) + 36, h = (q.z || 46) * 1.45, x = clamp((q.x == null ? 0.5 : q.x) * W, w / 2 + 20, W - w / 2 - 20), y = (q.y == null ? 0.156 : q.y) * H;
+      g.fillStyle = 'rgba(0,0,0,.82)'; g.fillRect(x - w / 2, y - h / 2, w, h); g.fillStyle = COL[q.c || 'y']; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(q.t, x, y + 2, 1000); g.restore();
+    });
+  }
+
   /* ================= 소리 ================= */
   /* 방송 기준 음량(LUFS) — K 가중 필터 + 게이트 */
   function lufs(buf) {
@@ -210,11 +218,15 @@
     var D = (T + en) / fps, V = T / fps, ctx = new OfflineAudioContext(2, Math.ceil(D * 48000), 48000);
     var lim = ctx.createDynamicsCompressor(); lim.threshold.value = -3; lim.ratio.value = 20; lim.knee.value = 0; lim.attack.value = 0.001; lim.release.value = 0.06; lim.connect(ctx.destination);
     var voiced = false;
-    function lay(b, target, top) {
+    function lay(b, target, top, real) {
       var L = lufs(b); if (L <= -60) return false;
-      var vs = ctx.createBufferSource(), vg = ctx.createGain(); vs.buffer = b; vg.gain.value = db(clamp(target - L, -30, top)); vs.connect(vg); vg.connect(lim); vs.start(); return true;
+      var vs = ctx.createBufferSource(), vg = ctx.createGain(); vs.buffer = b; vg.gain.value = db(clamp(target - L, -30, top)); if (real) {      // 현장에서 찍힌 말: 웅웅거림을 줄이고 또렷하게
+        var e1 = ctx.createBiquadFilter(), e2 = ctx.createBiquadFilter(), e3 = ctx.createBiquadFilter(), e4 = ctx.createDynamicsCompressor(); e1.type = 'highpass'; e1.frequency.value = 140; e2.type = 'peaking'; e2.frequency.value = 250; e2.gain.value = -4; e3.type = 'peaking'; e3.frequency.value = 3000; e3.gain.value = 5; e4.threshold.value = -22; e4.ratio.value = 5; e4.attack.value = 0.004; e4.release.value = 0.15;
+        vs.connect(vg); vg.connect(e1); e1.connect(e2); e2.connect(e3); e3.connect(e4); e4.connect(lim);
+      } else { vs.connect(vg); vg.connect(lim); }
+      vs.start(); return true;
     }
-    if (!spec.mute && pl.sounds.length) { var vo = await voiceTrack(pl.sounds, fps, D, mb); if (vo.any) voiced = lay(vo, -16, 26); }
+    if (!spec.mute && pl.sounds.length) { var vo = await voiceTrack(pl.sounds, fps, D, mb); if (vo.any) voiced = lay(vo, spec.pl ? -13 : -16, spec.pl ? 34 : 26, !!spec.pl); }
     if (spec.vo) voiced = lay(spec.vo, -16, 26) || voiced;      // 나레이션
     if (pl.amb && pl.amb.length) { var am = await voiceTrack(pl.amb, fps, D, mb); if (am.any) lay(am, voiced ? -29 : -22, 20); }      // 현장 소리
     var duck = voiced && spec.pl && !spec.vo;      // 나레이션 없이 실제 말만 있으면, 말하는 동안만 음악을 줄인다
@@ -273,7 +285,7 @@
       g.drawImage(small, 0, 0, W, H); if (gf !== 'none') g.filter = 'none'; g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, 0, W, H); if (gf !== 'none') g.filter = gf;
       var m = Math.min(W / iw, H / ih) * (spec.plain ? 1 : Math.min(1.22, sh.z)); g.drawImage(img, (W - iw * m) / 2, (H - ih * m) / 2, iw * m, ih * m);
     } else {
-      var z = spec.plain ? 1 : Math.max(1, clamp(f[2], 1, 2.6) * sh.z), sw = Math.min(sh.x.media.w, sh.x.media.h * 0.5625); if (!sh.free) z = Math.min(z, Math.max(1.35, sw / W * 1.45));
+      var z = spec.plain ? 1 : Math.max(1, clamp(f[2], 1, sh.free ? 5 : 2.6) * sh.z), sw = Math.min(sh.x.media.w, sh.x.media.h * 0.5625); if (!sh.free) z = Math.min(z, Math.max(1.35, sw / W * 1.45));
       var pre = sh.punch && !spec.plain && z * 0.87 >= 1 ? 0.87 : 1, e = 1 - Math.pow(1 - Math.min(k / 5, 1), 3);
       var q = z * (pre + (1 - pre) * e) * (spec.plain ? 1 : 1 + 0.04 * k / sh.n), b = win(Math.max(1, q), f[0], f[1], asp);
       g.drawImage(img, b[0] * iw, b[1] * ih, b[2] * iw, b[3] * ih, 0, 0, W, H);
@@ -464,6 +476,7 @@
             if (caps) {      // 대본 방식: 자막과 컷이 따로 움직인다
               while (ci < caps.length && caps[ci].end <= fr) ci++;
               var cp = caps[ci]; if (cp && cp.at <= fr && cp.t) drawCap(g, cp.layer || (cp.layer = capLayer(cp.t, cp.st, heavy)), cp, fr - cp.at, fps);
+              if (cp && cp.at <= fr) drawTags(g, cp.tags);
             }
             if (spec.title) g.drawImage(spec.title, 0, 0);
             await vs.add(fr / fps, 1 / fps); fr++; k++;
@@ -536,5 +549,5 @@
   };
 
   root.SD_ENGINE = { browser: browser, worker: worker, quota: quota, aim: aim, faces: faces, plan: plan, win: win, lufs: lufs, gradeOf: gradeOf, packs: packs, ZOOM: ZOOM, capY: capY,
-    kit: { lib: lib, media: media, openFile: openFile, canvas: canvas, clamp: clamp, breathe: breathe, buffer: buffer, pcm16k: function (o) { stop = false; return pcm16k(o); }, wav: wav, picture: picture, capLayer: capLayer, drawCap: drawCap } };
+    kit: { lib: lib, media: media, openFile: openFile, canvas: canvas, clamp: clamp, breathe: breathe, buffer: buffer, pcm16k: function (o) { stop = false; return pcm16k(o); }, wav: wav, picture: picture, capLayer: capLayer, drawCap: drawCap, drawTags: drawTags } };
 })(window);

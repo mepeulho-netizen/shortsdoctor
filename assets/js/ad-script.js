@@ -3,7 +3,7 @@
    ---------------------------------------------------------------------
    말 없는 영상 여러 개(최대 30개) + 대본 → 말마디마다 짧은 자막·컷·확대·효과음·음악
    목소리: AI 목소리(ad-voice.js, 이 브라우저에서 계산) / 내 녹음 / 안 입히기
-   대본 한 줄 = 한 문장. "[원본]"으로 시작하는 줄은 영상 속 실제 말을 그대로 쓴다.
+   대본 한 줄 = 한 문장. "[원본 22번 35.8~37.9] 자막" 줄은 그 영상의 그 시간 말을 그대로 쓴다.
    영상은 어디에도 올라가지 않는다. 대본 내용은 지어내지 않는다.
    ===================================================================== */
 (function (root) {
@@ -78,28 +78,40 @@
     var w = t.split(/\s+/).filter(Boolean).map(function (s, i) { return [i, i + 1, s]; }); if (!w.length) return [];
     return B.makeCues(w, 11).map(function (c) { return { t: c.t, st: 'w', sc: [] }; });
   }
+  var REAL = /^\[원본(?:\s+(\d+)번)?(?:\s+([\d.]+)\s*[~\-]\s*([\d.]+)초?)?\]\s*/;
+  /* 영상 순서나 시간을 바꾸면 대본 줄의 번호·시간도 같이 바꾼다 */
+  function stamp() {
+    var ta = $('scText'), pos = ta.selectionStart, k = 0, L = st.text.split('\n'), grow = 0, at = 0;
+    var out = L.map(function (row) {
+      var t = row.trim(), b = at; at += row.length + 1; if (!t || k >= st.lines.length) return row; var l = st.lines[k++]; if (l.raw !== t || !l.real || !l.real.x) return row;
+      l.raw = '[원본 ' + clipNo(l.real.x) + '번 ' + l.real.s.toFixed(1) + '~' + l.real.e.toFixed(1) + '] ' + l.t; if (b < pos) grow += l.raw.length - row.length; return l.raw;
+    }).join('\n');
+    if (out === st.text) return; st.text = out; ta.value = out; if (doc.activeElement === ta) ta.setSelectionRange(pos + grow, pos + grow);
+  }
   function parse(text) {
     var raw = text.split('\n').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 60), old = st.lines.slice(), out = [];
     raw.forEach(function (s, i) {      // 안 바뀐 줄은 고른 장면·녹음을 그대로 둔다
       var k = old.findIndex(function (l) { return l && l.raw === s; }), l = k >= 0 ? old[k] : null; if (l) old[k] = null; out[i] = l;
     });
     raw.forEach(function (s, i) {
-      if (out[i]) return; var real = /^\[원본\]\s*/.test(s), t = s.replace(/^\[원본\]\s*/, ''), prev = st.lines[i], was = prev && old.indexOf(prev) >= 0 ? prev : null, l = { id: ++st.seq, raw: s, t: t, cues: cut(t), real: null, rec: null };
+      if (out[i]) return; var real = REAL.exec(s), t = s.replace(REAL, ''), prev = st.lines[i], was = prev && old.indexOf(prev) >= 0 ? prev : null, l = { id: ++st.seq, raw: s, t: t, cues: cut(t), real: null, rec: null };
       if (!l.cues.length) l.cues = [{ t: '', st: 'w', sc: [] }];
-      if (real) l.real = was && was.real || { x: null, s: 0, e: 3 };
-      if (was) { old[old.indexOf(was)] = null; l.cues.forEach(function (c, j) { var q = was.cues[j]; if (q && q.own) { c.sc = q.sc; c.own = true; } }); }
+      if (real) { l.real = { x: was && was.real ? was.real.x : null, s: 0, e: 3 }; if (was && was.real) { l.real.s = was.real.s; l.real.e = was.real.e; } if (real[1]) { l.real.x = st.clips[real[1] - 1] || null; l.real.no = Number(real[1]); } if (real[3]) { l.real.s = Number(real[2]); l.real.e = Math.max(Number(real[3]), l.real.s + 0.3); } }
+      if (was) { old[old.indexOf(was)] = null; l.cues.forEach(function (c, j) { var q = was.cues[j]; if (!q) return; if (q.own) { c.sc = q.sc; c.own = true; c.hold = q.hold; } if (q.t === c.t) ['st', 'su', 'y', 'tags', 'at'].forEach(function (p) { if (q[p] != null) c[p] = q[p]; }); }); }
       out[i] = l;
     });
     out.forEach(function (l, i) { var p = l.cues.map(function (c) { return c.st; }); paint1(l.cues, i, out.length); l.cues.forEach(function (c, k) { if (c.su) c.st = p[k]; }); });
     st.lines = out; assign();
   }
   /* 장면 나눠 주기: 넣은 순서대로, 되도록 모든 영상이 한 번은 나오게. 사람이 고른 장면은 건드리지 않는다 */
-  function assign() {
+  function assign() { spread(); stamp(); }
+  function spread() {
     var xs = good(), all = [], free = [], took = {};
     st.lines.forEach(function (l) {
+      if (l.real && l.real.no && !l.real.x && st.clips[l.real.no - 1] && st.clips[l.real.no - 1].state === 'ok') l.real.x = st.clips[l.real.no - 1]; if (l.real && l.real.x) l.real.no = 0; else if (l.real && l.real.no && st.busy === 'read') return;
       if (l.real) { if (!l.real.x || xs.indexOf(l.real.x) < 0) l.real.x = xs.filter(function (x) { return x.hasAudio; })[0] || null; if (l.real.x) { l.real.e = Math.min(l.real.e, l.real.x.duration); l.real.s = Math.min(l.real.s, Math.max(0, l.real.e - 0.3)); } }
       l.cues.forEach(function (c) {
-        c.sc = c.sc.filter(function (q) { return xs.indexOf(q.x) >= 0; }); if (c.own && !c.sc.length) c.own = false;
+        c.sc = c.sc.filter(function (q) { return xs.indexOf(q.x) >= 0; }); if (c.own && !c.sc.length && !c.hold) c.own = false;
         if (c.own) c.sc.forEach(function (q) { took[q.x.id] = (took[q.x.id] || 0) + 1; }); else c.sc = [];
         all.push(c); if (!c.own && !l.real) free.push(c);
       });
@@ -123,6 +135,7 @@
   function guess(l) { return l.real ? l.real.e - l.real.s : st.voice === 'none' ? l.cues.reduce(function (a, c) { return a + silent(c.t); }, 0) : (audioOf(l) ? audioOf(l).length / V.RATE : 0.3 + len(l.t) * 0.128 / (st.speed || 1.2) * 1.05) + 0.1; }
   /* 말마디 경계: 글자 수 비율로 잡고, 근처에서 소리가 가장 작은 곳으로 옮긴다 */
   function bounds(l, a, dur) {
+    if (l.real && l.cues.every(function (c, i) { return !i || c.at > 0; }) && l.cues[l.cues.length - 1].at < dur) return l.cues.map(function (c, i) { return i ? c.at : 0; }).concat(dur);
     var w = l.cues.map(function (c) { return Math.max(1, len(c.t)); }), sum = w.reduce(function (p, q) { return p + q; }, 0), t = 0, out = [0];
     for (var i = 0; i < w.length - 1; i++) {
       t += w[i] / sum * dur; var at = t;
@@ -141,14 +154,14 @@
       if (li === st.lines.length - 1) dur += 0.7; b[b.length - 1] = dur;
       l.cues.forEach(function (c, i) {
         var f0 = Math.round((T + b[i]) * FPS), f1 = Math.round((T + b[i + 1]) * FPS), N = f1 - f0; if (N < 1) return;
-        caps.push({ at: f0, end: f1, t: c.t.trim(), st: c.st, y: 0.575 });
+        caps.push({ at: f0, end: f1, t: c.t.trim(), st: c.st, y: c.y || 0.575, tags: c.tags });
         var list = l.real && !c.own ? (l.real.x ? [{ x: l.real.x, s: l.real.s + b[i], fx: 0.5, fy: 0.45, z: null, sync: true }] : []) : c.sc.slice(0, Math.max(1, Math.floor(N / FPS / MINCUT)));
         if (!list.length) { if (shots.length) shots[shots.length - 1].n += N; return; }
-        if (list.length === 1 && N > 1.9 * FPS && !list[0].sync) { var q = list[0], half = N / 2 / FPS; list = [q, Object.assign({}, q, { s: Math.min(q.s + half, Math.max(0, q.x.duration - half - 0.05)), up: true })]; }
+        if (list.length === 1 && N > 1.9 * FPS && !list[0].sync && list[0].z == null) { var q = list[0], half = N / 2 / FPS; list = [q, Object.assign({}, q, { s: Math.min(q.s + half, Math.max(0, q.x.duration - half - 0.05)), up: true })]; }
         list.forEach(function (q, k) {
           var p0 = f0 + Math.round(N * k / list.length), p1 = f0 + Math.round(N * (k + 1) / list.length), z = q.z != null ? q.z : c.st === 'w' ? ZW[n % 2] : ZS[c.st]; if (q.up && z) z *= 1.18;
-          shots.push({ x: q.x, s: Math.max(0, Math.min(q.s, q.x.duration - (p1 - p0) / FPS - 0.04)), n: p1 - p0, at: p0, st: c.st, t: '', f: [q.fx, q.fy, z], z: 1, free: q.z != null, punch: !!shots.length && (c.st !== 'w' || n % 3 === 2 || !!q.up), end: 0, c: c }); n++;
-          if (st.room && q.x.hasAudio && !l.real) amb.push({ x: q.x, s: shots[shots.length - 1].s, n: p1 - p0, at: p0 });
+          shots.push({ x: q.x, s: Math.max(0, Math.min(q.s, q.x.duration - (p1 - p0) / FPS - 0.04)), n: p1 - p0, at: p0, st: c.st, t: '', f: [q.fx, q.fy, z], z: 1, free: q.z != null, punch: q.pin != null ? !!q.pin : !!shots.length && (c.st !== 'w' || n % 3 === 2 || !!q.up), end: 0, c: c }); n++;
+          if ((st.room || q.a) && q.x.hasAudio && !l.real) amb.push({ x: q.x, s: shots[shots.length - 1].s, n: p1 - p0, at: p0 });
         });
       });
       if (l.real && l.real.x) sounds.push({ x: l.real.x, s: l.real.s, n: Math.round((l.real.e - l.real.s) * FPS), at: fr0 });
@@ -225,7 +238,7 @@
       var er = st.clips.filter(function (x) { return x.state === 'err'; }); if (er.length) note.push('열지 못한 영상 ' + er.length + '개는 빼고 만듭니다. ' + er[0].why + '.');
       st.busy = ''; $('scProg').classList.add('hidden');
     }
-    say('scMsg', note.filter(Boolean).join(' '), over || bad); if ($('scText').value !== st.text) sync(); assign(); paint(); pick0(); preview();
+    say('scMsg', note.filter(Boolean).join(' '), over || bad); if ($('scText').value !== st.text) sync(); assign(); paint(); pick0(); preview(); apply();
   }
   function drop(x) { st.clips = st.clips.filter(function (y) { return y !== x; }); if (x.url) URL.revokeObjectURL(x.url); try { if (x.media) x.media.inp.dispose(); } catch (e) {} x.media = null; assign(); paint(); pick0(); preview(); }
   function shift(x, d) { var i = st.clips.indexOf(x), o = st.clips[i + d]; if (!o) return; st.clips[i + d] = x; st.clips[i] = o; assign(); paint(); preview(); }
@@ -260,9 +273,47 @@
   }
   function realRow(l) {
     var r = mk('div', 'sc-real'), s = mk('select'); s.setAttribute('aria-label', '말이 들어 있는 영상'); good().filter(function (x) { return x.hasAudio; }).forEach(function (x) { var o = mk('option', '', clipNo(x) + '번 영상'); o.value = x.id; o.selected = x === l.real.x; s.appendChild(o); });
-    s.addEventListener('change', function () { l.real = { x: st.clips.filter(function (x) { return x.id === Number(s.value); })[0], s: 0, e: 3 }; assign(); paint(); preview(); }); r.appendChild(s);
-    [['s', '부터'], ['e', '까지']].forEach(function (k) { var n = mk('input'); n.type = 'number'; n.step = 0.1; n.min = 0; n.value = l.real[k[0]].toFixed(1); n.setAttribute('aria-label', k[1] + ' (초)'); n.addEventListener('change', function () { var d = l.real.x ? l.real.x.duration : 60, v = clamp(Number(n.value) || 0, 0, d); if (k[0] === 's') { l.real.s = Math.min(v, d - 0.3); l.real.e = Math.max(l.real.e, l.real.s + 0.3); } else l.real.e = Math.max(v, l.real.s + 0.3); paint(); preview(); }); r.appendChild(n); r.appendChild(mk('span', '', '초 ' + k[1])); });
+    s.addEventListener('change', function () { l.real = { x: st.clips.filter(function (x) { return x.id === Number(s.value); })[0], s: 0, e: 3 }; l.found = null; assign(); paint(); preview(); }); r.appendChild(s);
+    [['s', '부터'], ['e', '까지']].forEach(function (k) { var n = mk('input'); n.type = 'number'; n.step = 0.1; n.min = 0; n.value = l.real[k[0]].toFixed(1); n.setAttribute('aria-label', k[1] + ' (초)'); n.addEventListener('change', function () { var d = l.real.x ? l.real.x.duration : 60, v = clamp(Number(n.value) || 0, 0, d); if (k[0] === 's') { l.real.s = Math.min(v, d - 0.3); l.real.e = Math.max(l.real.e, l.real.s + 0.3); } else l.real.e = Math.max(v, l.real.s + 0.3); assign(); paint(); preview(); }); r.appendChild(n); r.appendChild(mk('span', '', '초 ' + k[1])); });
+    r.appendChild(btn('ad-x', '말 찾기', function () { find(l); }));
+    if (l.found) { var d = mk('div', 'sc-found'); if (!l.found.length) d.appendChild(mk('small', '', '이 영상에서 말을 찾지 못했습니다.')); l.found.forEach(function (t) { d.appendChild(btn('', t.s.toFixed(1) + '초  ' + t.text, function () { if (st.busy) return; use(l, t); })); }); r.appendChild(d); }
     return r;
+  }
+  /* 영상 속 말을 받아써서 고르게 한다 (무료 받아쓰기 횟수를 쓴다) */
+  async function find(l) {
+    if (st.busy || !l.real.x) return; st.busy = 'find'; say('scErr', ''); paint(); prog(0, '영상 속 말을 찾는 중…'); var x = l.real.x;
+    try { var ts = await EN.browser.analyze({ f: x.f, key: x.key, media: x.media, grade: '' }, function (p, m) { prog(p, m); }); l.found = ts.filter(function (t) { return t.text && t.e - t.s > 0.4; }).slice(0, 60); } catch (e) { say('scErr', /무료 받아쓰기/.test(err(e)) ? '오늘 무료 받아쓰기 횟수를 다 썼습니다. 그 줄의 시작과 끝 시간을 직접 적으면 받아쓰기 없이도 실제 말을 넣을 수 있습니다.' : err(e), true); }
+    st.busy = ''; $('scProg').classList.add('hidden'); paint();
+  }
+  function use(l, t) { l.real.s = Math.max(0, t.s - 0.05); l.real.e = Math.min(l.real.x.duration, t.e + 0.08); l.t = t.text.trim(); l.cues = cut(l.t); l.found = null; paint1(l.cues, 1, 3); var i = st.lines.indexOf(l), k = -1, L = st.text.split('\n').map(function (s) { return s.trim() && ++k === i ? '[원본] ' + l.t : s; }); l.raw = '[원본] ' + l.t; st.text = L.join('\n'); $('scText').value = st.text; assign(); paint(); pick0(); preview(); save(); }
+
+  /* ================= 작업 저장·불러오기 (영상은 담지 않고 이름만 적는다) ================= */
+  function b64(a) { var u = new Uint8Array(a.length * 2), d = new DataView(u.buffer), s = '', i; for (i = 0; i < a.length; i++) d.setInt16(i * 2, clamp(a[i], -1, 1) * 32767, true); for (i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return root.btoa(s); }
+  function unb64(s) { var b = root.atob(s), u = new Uint8Array(b.length), i; for (i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); var d = new DataView(u.buffer), a = new Float32Array(b.length >> 1); for (i = 0; i < a.length; i++) a[i] = d.getInt16(i * 2, true) / 32767; return a; }
+  function saveJob() {
+    sync(); if (!st.lines.length) { say('scErr', '저장할 대본이 없습니다.', true); return; }
+    var j = { app: 'shortsdoctor-script', v: 1, set: { voice: st.voice, who: st.who, speed: st.speed, bgm: st.bgm, sfx: st.sfx, room: st.room }, clips: st.clips.map(function (x) { return x.name; }), lines: st.lines.map(function (l) {
+      return { t: l.t, seed: l.seed, real: l.real && l.real.x ? { n: l.real.x.name, s: l.real.s, e: l.real.e } : null, rec: l.rec ? b64(l.rec) : undefined, cues: l.cues.map(function (c) { return { t: c.t, st: c.st, su: c.su, y: c.y, tags: c.tags, at: c.at, own: c.own, hold: c.hold, sc: c.own ? c.sc.map(function (q) { return { n: q.x.name, s: q.s, z: q.z, fx: q.fx, fy: q.fy, a: q.a, pin: q.pin }; }) : [] }; }) };
+    }) }, a = mk('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(j)], { type: 'application/json' })); a.download = '쇼츠작업_' + (st.lines[0].t || '').replace(/[^\w가-힣]+/g, '_').slice(0, 20) + '.json'; doc.body.appendChild(a); a.click(); a.remove();
+  }
+  async function loadJob(f) {
+    if (st.busy) return; var j = null; try { j = JSON.parse(await f.text()); } catch (e) {}
+    if (!j || j.app !== 'shortsdoctor-script' || !Array.isArray(j.lines)) { say('scMsg', '쇼츠닥터 작업 파일이 아닙니다.', true); return; }
+    st.job = j; apply();
+  }
+  /* 작업 파일은 영상이 다 들어온 뒤에 이름으로 맞춘다. 영상을 먼저 넣어도, 나중에 넣어도 된다 */
+  function apply() {
+    var j = st.job; if (!j) return; var by = {}, need = {}; good().forEach(function (x) { by[x.name] = x; });
+    j.lines.forEach(function (l) { if (l.real) need[l.real.n] = 1; (l.cues || []).forEach(function (c) { (c.sc || []).forEach(function (q) { need[q.n] = 1; }); }); });
+    var miss = Object.keys(need).filter(function (n) { return !by[n]; }); if (miss.length) { say('scMsg', '작업 파일을 읽었습니다. 이 작업에 쓴 영상 ' + Object.keys(need).length + '개 중 ' + miss.length + '개가 아직 없습니다. 그 영상을 넣으면 그대로 맞춰집니다: ' + miss.slice(0, 3).join(', ') + (miss.length > 3 ? ' 등' : ''), true); return; }
+    var pos = {}; (j.clips || []).forEach(function (n, i) { pos[n] = i; }); st.clips.sort(function (a, b) { return (pos[a.name] == null ? 99 : pos[a.name]) - (pos[b.name] == null ? 99 : pos[b.name]); });
+    var s = j.set || {}; if (MODES.some(function (m) { return m[0] === s.voice; })) st.voice = s.voice; if (V.LIST.some(function (m) { return m[0] === s.who; })) st.who = s.who; if (s.speed >= 0.8 && s.speed <= 1.6) st.speed = Number(s.speed); if (BGMS.some(function (m) { return m[0] === s.bgm; })) st.bgm = s.bgm; st.sfx = s.sfx !== false; st.room = !!s.room;
+    function num(v, d) { return typeof v === 'number' && isFinite(v) ? v : d; }
+    st.lines = j.lines.slice(0, 60).map(function (l) {
+      var t = String(l.t || '').replace(/\s+/g, ' ').trim(), o = { id: ++st.seq, t: t, raw: (l.real ? '[원본] ' : '') + t, seed: num(l.seed), rec: null, real: l.real ? { x: by[l.real.n], s: num(l.real.s, 0), e: num(l.real.e, 3) } : null }; try { if (l.rec) o.rec = unb64(l.rec); } catch (e) {}
+      o.cues = (l.cues || []).slice(0, 20).map(function (c) { return { t: String(c.t || '').slice(0, 30), st: ST[c.st] ? c.st : 'w', su: true, y: num(c.y), at: num(c.at), own: !!c.own, hold: !!c.hold, tags: Array.isArray(c.tags) ? c.tags.slice(0, 4).map(function (g) { return { t: String(g.t || '').slice(0, 24), x: num(g.x), y: num(g.y), c: ST[g.c] ? g.c : 'y', z: num(g.z) }; }) : undefined, sc: (c.sc || []).slice(0, 6).map(function (q) { return { x: by[q.n], s: num(q.s, 0), z: num(q.z, null), fx: num(q.fx, 0.5), fy: num(q.fy, 0.45), a: !!q.a, pin: q.pin == null ? null : !!q.pin }; }) }; }); if (!o.cues.length) o.cues = cut(t); return o;
+    });
+    st.job = null; st.text = st.lines.map(function (l) { return l.raw; }).join('\n'); $('scText').value = st.text; assign(); save(); paint(); pick0(); preview(); say('scMsg', '작업을 불러왔습니다. 그대로 만들거나 고쳐서 만들 수 있습니다.');
   }
   function paint() {
     paintClips(); paintLines(); var b = !!st.busy;
@@ -287,12 +338,14 @@
     if (!sh) { var cp = p.caps[cues().findIndex(function (q) { return q.c === c; })]; sh = p.shots.filter(function (s) { return cp && s.at <= cp.at; }).pop(); } if (!sh) return;
     try {
       var bm = await root.createImageBitmap(await EN.browser.frame(sh.x, sh.s + Math.min(0.5, sh.n / FPS / 2), 1080)); await Promise.all(["700 60px Pretendard", "400 60px 'Black Han Sans'"].map(function (f) { return doc.fonts.load(f, c.t || '가').catch(function () {}); })); if (my !== st.shot) return;
-      X.picture(g, bm, bm.width, bm.height, sh, 12, { look: false, plain: false }); st.view = [bm.width / bm.height, sh]; if (c.t) X.drawCap(g, X.capLayer(c.t, c.st, 'bold'), { st: c.st, t: c.t, y: 0.575 }, 30, FPS); bm.close();
+      X.picture(g, bm, bm.width, bm.height, sh, 12, { look: false, plain: false }); st.view = [bm.width / bm.height, sh]; if (c.t) X.drawCap(g, X.capLayer(c.t, c.st, 'bold'), { st: c.st, t: c.t, y: c.y || 0.575 }, 30, FPS); X.drawTags(g, c.tags); bm.close();
     } catch (e) { if (root.console) console.warn('[script] 미리보기', e); }
   }
   function paintPick() {
     var q = scene(), box = $('scPick'); $('scTool').classList.toggle('hidden', !st.cur || !good().length); box.textContent = ''; if (!st.cur) return;
-    good().forEach(function (x) { var b = btn('sc-pk' + (q && q.x === x ? ' on' : ''), '', function () { if (st.busy) return; var c = st.cur; c.own = true; c.sc = [{ x: x, s: best(x, 0, 1, 1.2), z: null, fx: 0.5, fy: 0.45 }]; assign(); paintLines(); preview(); }), im = mk('img'); im.alt = ''; im.src = x.url; b.appendChild(im); b.appendChild(mk('i', '', String(clipNo(x)))); b.setAttribute('aria-label', clipNo(x) + '번 영상 쓰기'); b.setAttribute('aria-pressed', !!(q && q.x === x)); box.appendChild(b); });
+    var hb = btn('sc-pk hold' + (st.cur.hold ? ' on' : ''), '이어서', function () { if (st.busy) return; var c = st.cur; c.own = c.hold = true; c.sc = []; assign(); paintLines(); preview(); }); hb.setAttribute('aria-label', '앞 장면 이어서 쓰기'); box.appendChild(hb);
+    good().forEach(function (x) { var b = btn('sc-pk' + (q && q.x === x ? ' on' : ''), '', function () { if (st.busy) return; var c = st.cur; c.own = true; c.hold = false; c.sc = [{ x: x, s: best(x, 0, 1, 1.2), z: null, fx: 0.5, fy: 0.45 }]; assign(); paintLines(); preview(); }), im = mk('img'); im.alt = ''; im.src = x.url; b.appendChild(im); b.appendChild(mk('i', '', String(clipNo(x)))); b.setAttribute('aria-label', clipNo(x) + '번 영상 쓰기'); b.setAttribute('aria-pressed', !!(q && q.x === x)); box.appendChild(b); });
+    $('scHigh').value = 1 - (st.cur.y || 0.575); $('scTag').value = st.cur.tags && st.cur.tags[0] ? st.cur.tags[0].t : ''; $('scAmb').checked = !!(q && q.a); $('scAmb').disabled = !q || !q.x.hasAudio || !!st.busy; $('scHigh').disabled = $('scTag').disabled = !!st.busy;
     ['scStart', 'scZoom', 'scFit'].forEach(function (i) { $(i).disabled = !q || !!st.busy; }); if (!q) return;
     $('scStart').max = Math.max(0, q.x.duration - 0.6).toFixed(1); $('scStart').value = q.s; $('scZoom').value = q.z || 1.2; $('scZoom').disabled = q.z === 0; $('scFit').checked = q.z === 0;
   }
@@ -332,9 +385,12 @@
     var dz = $('scDrop'); ['dragover', 'dragenter'].forEach(function (n) { dz.addEventListener(n, function (e) { e.preventDefault(); if (!st.busy) dz.classList.add('over'); }); }); ['dragleave', 'drop'].forEach(function (n) { dz.addEventListener(n, function (e) { e.preventDefault(); dz.classList.remove('over'); }); }); dz.addEventListener('drop', function (e) { add(e.dataTransfer.files); });
     $('scText').addEventListener('input', function () { root.clearTimeout(tm); tm = root.setTimeout(function () { if (st.busy) return; sync(); paint(); pick0(); preview(); }, 500); });
     doc.querySelectorAll('[data-frame]').forEach(function (b) { b.addEventListener('click', function () { if (st.busy) return; var t = $('scText'); if (t.value.trim() && !/○/.test(t.value) && !root.confirm('지금 적은 대본을 지우고 틀을 넣을까요?')) return; t.value = FRAME[b.getAttribute('data-frame')]; sync(); paint(); pick0(); preview(); t.focus(); }); });
-    $('scReal').addEventListener('click', function () { if (st.busy) return; if (!good().some(function (x) { return x.hasAudio; })) { say('scErr', '소리가 들어 있는 영상을 먼저 넣어 주세요.', true); return; } var t = $('scText'); t.value = t.value.replace(/\s+$/, '') + (t.value.trim() ? '\n' : '') + '[원본] 여기에 자막을 적으세요'; sync(); paint(); pick0(); preview(); say('scErr', '대본 끝에 [원본] 줄을 넣었습니다. 원하는 자리로 옮기고, 아래에서 어느 영상의 몇 초인지 골라 주세요.'); });
+    $('scReal').addEventListener('click', function () { if (st.busy) return; if (!good().some(function (x) { return x.hasAudio; })) { say('scErr', '소리가 들어 있는 영상을 먼저 넣어 주세요.', true); return; } var t = $('scText'); t.value = t.value.replace(/\s+$/, '') + (t.value.trim() ? '\n' : '') + '[원본] 여기에 자막을 적으세요'; sync(); paint(); pick0(); preview(); say('scErr', '대본 끝에 [원본] 줄을 넣었습니다. 아래 장면 목록의 그 줄에서 영상을 고르고 "말 찾기"를 누르면 영상 속 말이 나옵니다. 줄은 원하는 자리로 옮기세요.'); });
     $('scSfx').addEventListener('change', function () { st.sfx = this.checked; save(); }); $('scRoom').addEventListener('change', function () { st.room = this.checked; });
     $('scStart').addEventListener('input', function () { var q = scene(true); if (q) { q.s = Number(this.value); preview(); } }); $('scZoom').addEventListener('input', function () { var q = scene(true); if (q) { q.z = Number(this.value); preview(); } }); $('scFit').addEventListener('change', function () { var q = scene(true); if (q) { q.z = this.checked ? 0 : null; preview(); } });
+    $('scAmb').addEventListener('change', function () { var q = scene(true); if (q) q.a = this.checked; }); $('scHigh').addEventListener('input', function () { if (st.cur) { st.cur.y = 1 - Number(this.value); preview(); } });
+    $('scTag').addEventListener('input', function () { var c = st.cur; if (!c) return; if (!c.tags || !c.tags.length) c.tags = [{ t: '' }]; c.tags[0].t = this.value.trim(); preview(); });
+    $('scSave').addEventListener('click', saveJob); $('scLoad').addEventListener('change', function () { var f = this.files[0]; this.value = ''; if (f) loadJob(f); });
     $('scPhone').addEventListener('click', function (e) { var q = scene(true); if (!q || !st.view || st.busy || q.z === 0) return; var r = $('scCv').getBoundingClientRect(), f = st.view[1].f, w = EN.win(Math.max(1, f[2] || 1), f[0], f[1], st.view[0]); q.fx = clamp(w[0] + (e.clientX - r.left) / r.width * w[2], 0, 1); q.fy = clamp(w[1] + (e.clientY - r.top) / r.height * w[3], 0, 1); if (q.z == null) q.z = Math.round(Math.max(1.2, f[2]) * 100) / 100; preview(); });
     $('scGo').addEventListener('click', go); $('scCancel').addEventListener('click', function () { st.stop = true; V.cancel(); EN.browser.cancel(); $('scPm').textContent = '멈추는 중…'; });
     root.addEventListener('beforeunload', function (e) { if (st.busy === 'make' || st.busy === 'read') { e.preventDefault(); e.returnValue = ''; } });
